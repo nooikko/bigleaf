@@ -1,0 +1,4 @@
+{
+  "extends": "@nok/typescript-config/base.json",
+  "include": ["src"]
+}

@@ -1,0 +1,4 @@
+{
+  "extends": "@nok/typescript-config/react-library.json",
+  "include": ["src"]
+}
