@@ -1,0 +1,20 @@
+[package]
+name = "nok-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "NOK JSON Viewer desktop application"
+
+[lib]
+name = "nok_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { workspace = true }
+serde_json = { workspace = true }
+json-engine = { path = "../../../crates/json-engine" }
