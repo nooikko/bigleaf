@@ -28,12 +28,16 @@ export const TreeRow = ({ node, onToggle }: TreeRowProps) => {
       style={{ paddingLeft: `${node.depth * INDENT_PX + 8}px` }}
     >
       <span className="flex w-4 shrink-0 items-center justify-center text-muted-foreground">
-        {expandable &&
+        {node.isLoading ? (
+          <span className="size-3 animate-spin rounded-full border border-current border-t-transparent" />
+        ) : (
+          expandable &&
           (node.isExpanded ? (
             <ChevronDown className="size-3" />
           ) : (
             <ChevronRight className="size-3" />
-          ))}
+          ))
+        )}
       </span>
       {node.key !== null && <span className="shrink-0 text-foreground/80">{node.key}:</span>}
       <span className={cn("truncate", KIND_CLASS[node.kind])}>{node.preview}</span>

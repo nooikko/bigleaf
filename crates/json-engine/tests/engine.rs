@@ -48,3 +48,57 @@ fn reads_nested_scalar_value() {
     assert_eq!(d.kind, NodeKind::Bool);
     assert_eq!(get_value(session.buffer(), d.node).expect("value"), "true");
 }
+
+#[test]
+fn paginates_with_offset_and_limit() {
+    let file = temp_json("[0,1,2,3,4,5,6,7,8,9]");
+    let session = FileSession::open(file.path()).expect("open");
+    let root = session.root().expect("root");
+    assert_eq!(root.kind, NodeKind::Array);
+    assert_eq!(root.child_count, 10);
+
+    let page = get_children(session.buffer(), root.node, 3, 4).expect("page");
+    assert_eq!(page.len(), 4);
+    assert_eq!(page[0].preview, "3");
+    assert_eq!(page[3].preview, "6");
+
+    // An offset past the end yields an empty page rather than erroring.
+    let empty = get_children(session.buffer(), root.node, 100, 10).expect("empty page");
+    assert!(empty.is_empty());
+}
+
+#[test]
+fn handles_large_array_lazily() {
+    // 10k elements: a small page must not depend on materializing all of them.
+    let body = (0..10_000)
+        .map(|n| n.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    let file = temp_json(&format!("[{body}]"));
+    let session = FileSession::open(file.path()).expect("open");
+    let root = session.root().expect("root");
+    assert_eq!(root.child_count, 10_000);
+
+    let page = get_children(session.buffer(), root.node, 0, 5).expect("page");
+    assert_eq!(page.len(), 5);
+    assert_eq!(page[0].preview, "0");
+    assert_eq!(page[4].preview, "4");
+}
+
+#[test]
+fn element_boundaries_respect_string_contents() {
+    // Strings containing structural characters must not confuse element
+    // splitting; boundaries come from the parser, not naive byte scanning.
+    let file = temp_json(r#"["a,b","c]d","e"]"#);
+    let session = FileSession::open(file.path()).expect("open");
+    let root = session.root().expect("root");
+    assert_eq!(root.child_count, 3);
+
+    let page = get_children(session.buffer(), root.node, 1, 1).expect("page");
+    assert_eq!(page.len(), 1);
+    assert_eq!(page[0].kind, NodeKind::String);
+    assert_eq!(
+        get_value(session.buffer(), page[0].node).expect("value"),
+        r#""c]d""#
+    );
+}
