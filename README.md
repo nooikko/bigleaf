@@ -8,20 +8,31 @@ This repository is a Turborepo-style monorepo (pnpm workspaces + a Cargo workspa
 
 ## Architecture
 
-The performance approach is **memory-map + lazy materialization**:
+The performance approach is **memory-map + lazy materialization**, plus a compact
+structural index built at open for search:
 
 - The Rust engine (`crates/json-engine`) memory-maps the file (`memmap2`) — only
   OS-paged bytes are resident, never a full in-memory parse.
-- A node's identity is its **byte range** (`offset`+`len`) in the mapping, so navigation
-  needs no mutable server-side index. Each `get_children` re-slices the mapping and parses
-  exactly one level on demand (`serde_json::RawValue`), returning small summaries.
-- The React frontend keeps a **flattened array of visible nodes** and renders it with
-  `@tanstack/react-virtual`, so the DOM only holds the rows in view regardless of document
-  size. Children are fetched lazily over Tauri IPC as nodes are expanded.
+- A node's identity is its **byte range** (`offset`+`len`) in the mapping. `get_children`
+  re-slices the mapping and structurally scans exactly one level on demand, returning small
+  summaries — so the DOM and IPC payloads stay tiny regardless of document size.
+- On open, a background thread builds a compact **columnar structural index** (≈20 B/node:
+  offset, length, key span, kind, parent), streaming progress to the UI over a Tauri
+  `Channel`. Search runs over it with SIMD substring (`memchr::memmem`) or `regex`, matching
+  keys and/or values, returning each hit's ancestor path and match spans.
+- The React frontend keeps a **flattened array of visible nodes** rendered with
+  `@tanstack/react-virtual`. Matches are highlighted; next/prev expands the ancestor path
+  (paging children on demand) and scrolls the hit into view.
 
-> The first iteration proves this loop end to end. Dadroit-class extras — streaming index
-> progress, SIMD (sonic-rs / `memchr`) search, JSONPath (`rsonpath`), NDJSON parallelism,
-> binary IPC — are designed for but not yet implemented.
+## Features
+
+- **Navigate** huge JSON: lazy, paged tree with a "load more" row for >1000 children.
+- **Search**: plain-text + regex, keys and/or values, case toggle, highlight + jump-to-match.
+- **Per-file sessions**: choose a **Primary Display Key** (from a derived schema) to label
+  each top-level record by one of its values instead of `{ N keys }`; persisted per file.
+
+> Further Dadroit-class extras — JSONPath queries, NDJSON parallel parsing, and binary IPC
+> for bulk payloads — are designed for but not yet implemented.
 
 ## Layout
 
