@@ -1595,7 +1595,9 @@ dependencies = [
 name = "json-engine"
 version = "0.0.0"
 dependencies = [
+ "memchr",
  "memmap2",
+ "regex",
  "serde",
  "serde_json",
  "tempfile",

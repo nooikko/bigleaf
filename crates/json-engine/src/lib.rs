@@ -8,9 +8,12 @@
 mod error;
 mod index;
 mod materialize;
+mod scan;
+mod search;
 mod session;
 
 pub use error::{EngineError, Result};
-pub use index::{NodeKind, NodeRef, NodeSummary};
+pub use index::{NodeKind, NodeRef, NodeSummary, StructuralIndex};
 pub use materialize::{get_children, get_value};
+pub use search::{search, CharSpan, SearchHit, SearchMode, SearchQuery, SearchScope};
 pub use session::FileSession;

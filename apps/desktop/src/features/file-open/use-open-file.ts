@@ -1,13 +1,20 @@
 import { useCallback, useState } from "react";
 import type { NodeSummary } from "@/features/json-tree/types";
 import { logger } from "@/lib/logger";
-import { openFile, pickJsonFile } from "@/lib/tauri-ipc";
+import { type IndexProgress, openFile, pickJsonFile } from "@/lib/tauri-ipc";
+
+/** Lifecycle of the background index build for the open file. */
+export type IndexState = "idle" | "indexing" | "ready" | "partial" | "error";
 
 export interface UseOpenFileResult {
   open: () => Promise<void>;
   fileName: string | null;
   error: string | null;
   isOpening: boolean;
+  /** Whether the searchable index is ready (search waits on this). */
+  indexState: IndexState;
+  /** Index build progress, 0–1, while `indexState` is "indexing". */
+  indexProgress: number;
 }
 
 /** Drives the open-file flow: native picker -> engine open -> `onOpened`. */
@@ -15,6 +22,24 @@ export const useOpenFile = (onOpened: (root: NodeSummary) => void): UseOpenFileR
   const [fileName, setFileName] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isOpening, setIsOpening] = useState(false);
+  const [indexState, setIndexState] = useState<IndexState>("idle");
+  const [indexProgress, setIndexProgress] = useState(0);
+
+  const handleProgress = useCallback((event: IndexProgress) => {
+    switch (event.kind) {
+      case "indexing":
+        setIndexProgress(event.totalBytes > 0 ? event.bytesScanned / event.totalBytes : 0);
+        break;
+      case "indexComplete":
+        setIndexProgress(1);
+        setIndexState(event.isPartial ? "partial" : "ready");
+        break;
+      case "error":
+        setIndexState("error");
+        logger.error({ err: event.message }, "index build failed");
+        break;
+    }
+  }, []);
 
   const open = useCallback(async () => {
     setError(null);
@@ -23,18 +48,21 @@ export const useOpenFile = (onOpened: (root: NodeSummary) => void): UseOpenFileR
       return;
     }
     setIsOpening(true);
+    setIndexState("indexing");
+    setIndexProgress(0);
     try {
-      const root = await openFile(path);
+      const root = await openFile(path, handleProgress);
       onOpened(root);
       setFileName(path.split(/[/\\]/).pop() ?? path);
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause);
       logger.error({ err: message }, "open_file failed");
       setError(message);
+      setIndexState("error");
     } finally {
       setIsOpening(false);
     }
-  }, [onOpened]);
+  }, [onOpened, handleProgress]);
 
-  return { open, fileName, error, isOpening };
+  return { open, fileName, error, isOpening, indexState, indexProgress };
 };

@@ -4,6 +4,7 @@ use serde::de::{Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 
 use crate::error::{EngineError, Result};
 use crate::index::{NodeKind, NodeRef, NodeSummary};
+use crate::scan::{kind_of, ChildScanner};
 
 const PREVIEW_MAX_CHARS: usize = 80;
 
@@ -84,92 +85,6 @@ pub(crate) fn summarize(buffer: &[u8], key: Option<String>, text: &str) -> Resul
     })
 }
 
-/// One immediate child located by [`ChildScanner`]: a value byte-range plus,
-/// for objects, the raw (still-quoted) byte-range of its key.
-struct Child {
-    key: Option<(usize, usize)>,
-    start: usize,
-    end: usize,
-}
-
-/// A cheap structural cursor over a container's bytes. It locates the byte
-/// range of each immediate child without descending into them, so a caller can
-/// pull exactly the page it needs and then stop — the basis of lazy paging.
-struct ChildScanner<'a> {
-    bytes: &'a [u8],
-    pos: usize,
-    container: NodeKind,
-    first: bool,
-    done: bool,
-}
-
-impl<'a> ChildScanner<'a> {
-    fn new(bytes: &'a [u8], container: NodeKind) -> Result<Self> {
-        let open = match container {
-            NodeKind::Object => b'{',
-            NodeKind::Array => b'[',
-            _ => return Err(EngineError::InvalidNode),
-        };
-        let pos = skip_ws(bytes, 0);
-        if bytes.get(pos) != Some(&open) {
-            return Err(EngineError::InvalidNode);
-        }
-        Ok(Self {
-            bytes,
-            pos: pos + 1,
-            container,
-            first: true,
-            done: false,
-        })
-    }
-
-    /// Advances to the next child, or `None` once the container is exhausted.
-    fn next_child(&mut self) -> Result<Option<Child>> {
-        if self.done {
-            return Ok(None);
-        }
-        let close = if self.container == NodeKind::Object {
-            b'}'
-        } else {
-            b']'
-        };
-
-        self.pos = skip_ws(self.bytes, self.pos);
-        if self.bytes.get(self.pos) == Some(&close) {
-            self.done = true;
-            return Ok(None);
-        }
-        if !self.first {
-            if self.bytes.get(self.pos) != Some(&b',') {
-                return Err(EngineError::InvalidNode);
-            }
-            self.pos = skip_ws(self.bytes, self.pos + 1);
-        }
-        self.first = false;
-
-        let key = if self.container == NodeKind::Object {
-            let key_start = self.pos;
-            if self.bytes.get(key_start) != Some(&b'"') {
-                return Err(EngineError::InvalidNode);
-            }
-            let key_end = scan_string(self.bytes, key_start)?;
-            self.pos = skip_ws(self.bytes, key_end);
-            if self.bytes.get(self.pos) != Some(&b':') {
-                return Err(EngineError::InvalidNode);
-            }
-            self.pos = skip_ws(self.bytes, self.pos + 1);
-            Some((key_start, key_end))
-        } else {
-            None
-        };
-
-        let start = self.pos;
-        let end = scan_value(self.bytes, start)?;
-        self.pos = end;
-        Ok(Some(Child { key, start, end }))
-    }
-}
-
 /// Counts a container's immediate children without allocating a value per
 /// element (each is consumed as [`IgnoredAny`]). serde_json drives the parse,
 /// so this also validates the bytes; it is a single structural pass with no
@@ -224,102 +139,8 @@ fn slice_of(buffer: &[u8], node: NodeRef) -> Result<&[u8]> {
     buffer.get(start..end).ok_or(EngineError::InvalidNode)
 }
 
-fn kind_of(bytes: &[u8]) -> NodeKind {
-    match bytes.iter().copied().find(|b| !b.is_ascii_whitespace()) {
-        Some(b'{') => NodeKind::Object,
-        Some(b'[') => NodeKind::Array,
-        Some(b'"') => NodeKind::String,
-        Some(b't' | b'f') => NodeKind::Bool,
-        Some(b'n') => NodeKind::Null,
-        _ => NodeKind::Number,
-    }
-}
-
-/// Skips ASCII whitespace, returning the index of the next significant byte.
-fn skip_ws(bytes: &[u8], mut pos: usize) -> usize {
-    while let Some(&b) = bytes.get(pos) {
-        if b.is_ascii_whitespace() {
-            pos += 1;
-        } else {
-            break;
-        }
-    }
-    pos
-}
-
-/// Returns the index just past the JSON value starting at `start`.
-fn scan_value(bytes: &[u8], start: usize) -> Result<usize> {
-    match bytes.get(start) {
-        Some(b'"') => scan_string(bytes, start),
-        Some(b'{' | b'[') => scan_container(bytes, start),
-        Some(_) => Ok(scan_scalar(bytes, start)),
-        None => Err(EngineError::InvalidNode),
-    }
-}
-
-/// Returns the index just past the string literal beginning at `start`
-/// (which must be the opening quote), honoring `\`-escapes.
-fn scan_string(bytes: &[u8], start: usize) -> Result<usize> {
-    let mut i = start + 1;
-    while let Some(&b) = bytes.get(i) {
-        match b {
-            b'\\' => i += 2,
-            b'"' => return Ok(i + 1),
-            _ => i += 1,
-        }
-    }
-    Err(EngineError::InvalidNode)
-}
-
-/// Returns the index just past the object/array beginning at `start`, tracking
-/// nesting depth while ignoring brackets that appear inside strings.
-fn scan_container(bytes: &[u8], start: usize) -> Result<usize> {
-    let mut depth = 0usize;
-    let mut in_string = false;
-    let mut i = start;
-    while let Some(&b) = bytes.get(i) {
-        if in_string {
-            match b {
-                b'\\' => {
-                    i += 2;
-                    continue;
-                }
-                b'"' => in_string = false,
-                _ => {}
-            }
-        } else {
-            match b {
-                b'"' => in_string = true,
-                b'{' | b'[' => depth += 1,
-                b'}' | b']' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        return Ok(i + 1);
-                    }
-                }
-                _ => {}
-            }
-        }
-        i += 1;
-    }
-    Err(EngineError::InvalidNode)
-}
-
-/// Returns the index just past a scalar (number/`true`/`false`/`null`) starting
-/// at `start`, i.e. up to the next structural character or whitespace.
-fn scan_scalar(bytes: &[u8], start: usize) -> usize {
-    let mut i = start;
-    while let Some(&b) = bytes.get(i) {
-        if matches!(b, b',' | b']' | b'}') || b.is_ascii_whitespace() {
-            break;
-        }
-        i += 1;
-    }
-    i
-}
-
 /// Decodes an object key from its raw (quoted) JSON span, honoring escapes.
-fn decode_key(raw: &[u8]) -> Result<String> {
+pub(crate) fn decode_key(raw: &[u8]) -> Result<String> {
     Ok(serde_json::from_slice::<String>(raw)?)
 }
 
@@ -330,7 +151,8 @@ fn offset_in(buffer: &[u8], text: &str) -> u64 {
     (here - base) as u64
 }
 
-fn preview_scalar(text: &str) -> String {
+/// Trims and truncates raw scalar text into a short, display-ready preview.
+pub(crate) fn preview_scalar(text: &str) -> String {
     let trimmed = text.trim();
     if trimmed.chars().count() <= PREVIEW_MAX_CHARS {
         return trimmed.to_string();

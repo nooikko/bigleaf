@@ -1,8 +1,14 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import type { NodeRef, NodeSummary } from "@/features/json-tree/types";
 
 const JSON_EXTENSIONS = ["json", "jsonl", "ndjson", "geojson"];
+
+/** Streamed by the backend while the structural index builds after open. */
+export type IndexProgress =
+  | { kind: "indexing"; nodesScanned: number; bytesScanned: number; totalBytes: number }
+  | { kind: "indexComplete"; nodeCount: number; isPartial: boolean }
+  | { kind: "error"; message: string };
 
 /** Opens the native file picker and returns the chosen path, if any. */
 export const pickJsonFile = async (): Promise<string | null> => {
@@ -14,9 +20,18 @@ export const pickJsonFile = async (): Promise<string | null> => {
   return typeof selected === "string" ? selected : null;
 };
 
-/** Opens + indexes a file, returning a summary of its root node. */
-export const openFile = (path: string): Promise<NodeSummary> =>
-  invoke<NodeSummary>("open_file", { path });
+/**
+ * Opens a file, returning its root node immediately. The structural index is
+ * built in the background; `onProgress` receives streamed build events.
+ */
+export const openFile = (
+  path: string,
+  onProgress: (event: IndexProgress) => void,
+): Promise<NodeSummary> => {
+  const channel = new Channel<IndexProgress>();
+  channel.onmessage = onProgress;
+  return invoke<NodeSummary>("open_file", { path, channel });
+};
 
 /** Fetches a page of a node's immediate children from the Rust engine. */
 export const getChildren = (node: NodeRef, offset: number, limit: number): Promise<NodeSummary[]> =>

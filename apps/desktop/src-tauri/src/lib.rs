@@ -1,4 +1,5 @@
 mod commands;
+mod ipc;
 
 use commands::AppState;
 
@@ -13,6 +14,7 @@ pub fn run() {
             commands::open_file,
             commands::get_children,
             commands::get_value,
+            commands::search,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
