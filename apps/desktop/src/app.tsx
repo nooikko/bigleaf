@@ -1,14 +1,54 @@
 import { Button } from "@nok/ui/components";
 import { FolderOpen } from "lucide-react";
+import { useEffect, useMemo, useRef } from "react";
 import { useOpenFile } from "@/features/file-open/use-open-file";
-import { JsonTree } from "@/features/json-tree/json-tree";
+import { JsonTree, type JsonTreeHandle } from "@/features/json-tree/json-tree";
+import type { HitInfo } from "@/features/json-tree/types";
 import { useFlatTree } from "@/features/json-tree/use-flat-tree";
+import { SearchBar } from "@/features/search/search-bar";
+import { useSearch } from "@/features/search/use-search";
 
 export const App = () => {
-  const { nodes, reset, toggle } = useFlatTree();
-  const { open, fileName, error, isOpening } = useOpenFile(reset);
+  const { nodes, reset, toggle, loadMore, expandPath } = useFlatTree();
+  const { open, fileName, error, isOpening, indexState, indexProgress } = useOpenFile(reset);
 
   const hasContent = nodes.length > 0;
+  const indexReady = indexState === "ready" || indexState === "partial";
+  const search = useSearch(indexReady);
+
+  const treeRef = useRef<JsonTreeHandle>(null);
+  const currentHit = search.hits[search.currentIndex] ?? null;
+
+  // Reveal the current match: expand its ancestor path (paging as needed), then
+  // scroll it into view once the tree has re-rendered.
+  useEffect(() => {
+    if (!currentHit) {
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      const index = await expandPath([...currentHit.ancestorPath, currentHit.node]);
+      if (cancelled || index < 0) {
+        return;
+      }
+      requestAnimationFrame(() => treeRef.current?.scrollToNode(String(currentHit.node.offset)));
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [currentHit, expandPath]);
+
+  const hitMap = useMemo(() => {
+    const map = new Map<string, HitInfo>();
+    search.hits.forEach((hit, i) => {
+      map.set(String(hit.node.offset), {
+        keySpans: hit.keySpans,
+        previewSpans: hit.previewSpans,
+        isCurrent: i === search.currentIndex,
+      });
+    });
+    return map;
+  }, [search.hits, search.currentIndex]);
 
   return (
     <div className="flex h-screen w-screen flex-col bg-background text-foreground">
@@ -18,6 +58,14 @@ export const App = () => {
           {isOpening ? "Opening…" : "Open JSON"}
         </Button>
         <span className="truncate text-sm text-muted-foreground">{fileName ?? "No file open"}</span>
+        {indexState === "indexing" && (
+          <span className="shrink-0 text-xs text-muted-foreground">
+            Indexing… {Math.round(indexProgress * 100)}%
+          </span>
+        )}
+        <div className="ml-auto">
+          {hasContent && <SearchBar search={search} disabled={!indexReady} />}
+        </div>
       </header>
       <main className="min-h-0 flex-1">
         {error && <div className="p-4 text-sm text-destructive">{error}</div>}
@@ -26,7 +74,15 @@ export const App = () => {
             Open a JSON file to explore it.
           </div>
         )}
-        {!error && hasContent && <JsonTree nodes={nodes} onToggle={toggle} />}
+        {!error && hasContent && (
+          <JsonTree
+            ref={treeRef}
+            nodes={nodes}
+            onToggle={toggle}
+            onLoadMore={loadMore}
+            hitMap={hitMap}
+          />
+        )}
       </main>
     </div>
   );

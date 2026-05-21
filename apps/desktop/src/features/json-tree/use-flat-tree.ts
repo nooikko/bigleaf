@@ -1,7 +1,7 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { logger } from "@/lib/logger";
 import { getChildren } from "@/lib/tauri-ipc";
-import type { NodeSummary, TreeNode } from "./types";
+import type { NodeRef, NodeSummary, TreeNode } from "./types";
 
 const CHILD_PAGE_LIMIT = 1000;
 
@@ -15,82 +15,179 @@ const toTreeNode = (summary: NodeSummary, depth: number): TreeNode => ({
   depth,
   isExpanded: false,
   isLoading: false,
+  loadedCount: 0,
 });
 
 const isExpandable = (node: TreeNode): boolean =>
   (node.kind === "object" || node.kind === "array") && node.childCount > 0;
 
+/** Index just past `index`'s subtree: the first later row at depth <= `depth`. */
+const subtreeEnd = (nodes: TreeNode[], index: number, depth: number): number => {
+  let end = index + 1;
+  while (end < nodes.length) {
+    const candidate = nodes[end];
+    if (!candidate || candidate.depth <= depth) {
+      break;
+    }
+    end += 1;
+  }
+  return end;
+};
+
 export interface UseFlatTreeResult {
   nodes: TreeNode[];
   reset: (root: NodeSummary) => void;
   toggle: (node: TreeNode) => void;
+  loadMore: (nodeId: string) => Promise<void>;
+  /** Expands every ancestor in `path` (root → target), paging as needed, and
+   * returns the target's flat index (or -1 if it can't be revealed). */
+  expandPath: (path: NodeRef[]) => Promise<number>;
 }
 
 /**
- * Maintains the flattened list of currently-visible tree nodes. All updates
- * are immutable (new arrays), and children are lazily fetched from the Rust
- * engine on expand so the UI only ever holds the expanded slice of the tree.
+ * Maintains the flattened list of currently-visible tree nodes. `nodesRef`
+ * mirrors the committed array synchronously so async flows (expandPath) can
+ * read the latest state immediately after each `await`, without waiting for a
+ * React re-render. All updates are immutable.
  */
 export const useFlatTree = (): UseFlatTreeResult => {
   const [nodes, setNodes] = useState<TreeNode[]>([]);
+  const nodesRef = useRef<TreeNode[]>([]);
 
-  const reset = useCallback((root: NodeSummary) => {
-    setNodes([toTreeNode(root, 0)]);
+  const commit = useCallback((next: TreeNode[]) => {
+    nodesRef.current = next;
+    setNodes(next);
   }, []);
 
-  const collapse = useCallback((id: string) => {
-    setNodes((current) => {
+  const setLoading = useCallback(
+    (id: string, isLoading: boolean) => {
+      commit(nodesRef.current.map((entry) => (entry.id === id ? { ...entry, isLoading } : entry)));
+    },
+    [commit],
+  );
+
+  const reset = useCallback(
+    (root: NodeSummary) => {
+      commit([toTreeNode(root, 0)]);
+    },
+    [commit],
+  );
+
+  const collapse = useCallback(
+    (id: string) => {
+      const current = nodesRef.current;
       const index = current.findIndex((entry) => entry.id === id);
-      if (index === -1) {
-        return current;
-      }
       const target = current[index];
-      if (!target) {
-        return current;
+      if (index === -1 || !target) {
+        return;
       }
-      let end = index + 1;
-      while (end < current.length) {
-        const candidate = current[end];
-        if (!candidate || candidate.depth <= target.depth) {
-          break;
-        }
-        end += 1;
-      }
-      return [...current.slice(0, index), { ...target, isExpanded: false }, ...current.slice(end)];
-    });
-  }, []);
+      const end = subtreeEnd(current, index, target.depth);
+      commit([
+        ...current.slice(0, index),
+        { ...target, isExpanded: false, loadedCount: 0 },
+        ...current.slice(end),
+      ]);
+    },
+    [commit],
+  );
 
-  const expand = useCallback(async (node: TreeNode) => {
-    setNodes((current) =>
-      current.map((entry) => (entry.id === node.id ? { ...entry, isLoading: true } : entry)),
-    );
-    try {
-      const children = await getChildren(node.ref, 0, CHILD_PAGE_LIMIT);
-      setNodes((current) => {
+  const expand = useCallback(
+    async (node: TreeNode) => {
+      setLoading(node.id, true);
+      try {
+        const children = await getChildren(node.ref, 0, CHILD_PAGE_LIMIT);
+        const current = nodesRef.current;
         const index = current.findIndex((entry) => entry.id === node.id);
-        if (index === -1) {
-          return current;
-        }
         const parent = current[index];
-        if (!parent) {
-          return current;
+        if (index === -1 || !parent) {
+          return;
         }
         const childNodes = children.map((child) => toTreeNode(child, parent.depth + 1));
-        return [
+        commit([
           ...current.slice(0, index),
-          { ...parent, isExpanded: true, isLoading: false },
+          { ...parent, isExpanded: true, isLoading: false, loadedCount: childNodes.length },
           ...childNodes,
           ...current.slice(index + 1),
-        ];
-      });
-    } catch (cause) {
-      const message = cause instanceof Error ? cause.message : String(cause);
-      logger.error({ err: message }, "get_children failed");
-      setNodes((current) =>
-        current.map((entry) => (entry.id === node.id ? { ...entry, isLoading: false } : entry)),
-      );
-    }
-  }, []);
+        ]);
+      } catch (cause) {
+        const message = cause instanceof Error ? cause.message : String(cause);
+        logger.error({ err: message }, "get_children failed");
+        setLoading(node.id, false);
+      }
+    },
+    [commit, setLoading],
+  );
+
+  const loadMore = useCallback(
+    async (nodeId: string) => {
+      const node = nodesRef.current.find((entry) => entry.id === nodeId);
+      if (!node || node.loadedCount >= node.childCount) {
+        return;
+      }
+      setLoading(nodeId, true);
+      try {
+        const more = await getChildren(node.ref, node.loadedCount, CHILD_PAGE_LIMIT);
+        const current = nodesRef.current;
+        const index = current.findIndex((entry) => entry.id === nodeId);
+        const parent = current[index];
+        if (index === -1 || !parent) {
+          return;
+        }
+        const insertAt = subtreeEnd(current, index, parent.depth);
+        const childNodes = more.map((child) => toTreeNode(child, parent.depth + 1));
+        commit([
+          ...current.slice(0, index),
+          { ...parent, isLoading: false, loadedCount: parent.loadedCount + childNodes.length },
+          ...current.slice(index + 1, insertAt),
+          ...childNodes,
+          ...current.slice(insertAt),
+        ]);
+      } catch (cause) {
+        const message = cause instanceof Error ? cause.message : String(cause);
+        logger.error({ err: message }, "get_children (load more) failed");
+        setLoading(nodeId, false);
+      }
+    },
+    [commit, setLoading],
+  );
+
+  const expandPath = useCallback(
+    async (path: NodeRef[]): Promise<number> => {
+      // `path` is root → … → parent → target; expand every entry except the
+      // target, paging each ancestor until the next entry becomes visible.
+      for (let i = 0; i < path.length - 1; i += 1) {
+        const ancestorRef = path[i];
+        const nextRef = path[i + 1];
+        if (!ancestorRef || !nextRef) {
+          return -1;
+        }
+        const ancestorId = String(ancestorRef.offset);
+        const nextId = String(nextRef.offset);
+
+        const ancestor = nodesRef.current.find((entry) => entry.id === ancestorId);
+        if (!ancestor) {
+          return -1;
+        }
+        if (isExpandable(ancestor) && !ancestor.isExpanded) {
+          await expand(ancestor);
+        }
+        while (!nodesRef.current.some((entry) => entry.id === nextId)) {
+          const current = nodesRef.current.find((entry) => entry.id === ancestorId);
+          if (!current || current.loadedCount >= current.childCount) {
+            break;
+          }
+          await loadMore(ancestorId);
+        }
+      }
+
+      const target = path[path.length - 1];
+      if (!target) {
+        return -1;
+      }
+      return nodesRef.current.findIndex((entry) => entry.id === String(target.offset));
+    },
+    [expand, loadMore],
+  );
 
   const toggle = useCallback(
     (node: TreeNode) => {
@@ -105,5 +202,5 @@ export const useFlatTree = (): UseFlatTreeResult => {
     [collapse, expand],
   );
 
-  return { nodes, reset, toggle };
+  return { nodes, reset, toggle, loadMore, expandPath };
 };

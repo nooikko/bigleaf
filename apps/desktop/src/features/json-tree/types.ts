@@ -1,7 +1,7 @@
 /**
  * IPC DTOs — these mirror the `serde`-serialized structs in
  * `crates/json-engine` (camelCase field names). Keep them in sync with
- * `index.rs`; a future iteration can generate them with `ts-rs`.
+ * `index.rs` / `search.rs`; a future iteration can generate them with `ts-rs`.
  */
 export type NodeKind = "object" | "array" | "string" | "number" | "bool" | "null";
 
@@ -30,4 +30,40 @@ export interface TreeNode {
   depth: number;
   isExpanded: boolean;
   isLoading: boolean;
+  /** How many of `childCount` children are currently spliced into the view. */
+  loadedCount: number;
+}
+
+export type SearchScope = "keys" | "values" | "both";
+export type SearchMode = "plain" | "regex";
+
+/** Mirrors the engine's `SearchQuery`. */
+export interface SearchQuery {
+  pattern: string;
+  scope: SearchScope;
+  mode: SearchMode;
+  caseSensitive: boolean;
+  maxResults: number;
+}
+
+/** A highlight range in UTF-16 code units of the displayed string. */
+export interface MatchSpan {
+  start: number;
+  end: number;
+}
+
+/** Mirrors the engine's `SearchHit`. */
+export interface SearchHit {
+  node: NodeRef;
+  /** Root → … → parent (excludes the node itself); expand these to reveal it. */
+  ancestorPath: NodeRef[];
+  keySpans: MatchSpan[];
+  previewSpans: MatchSpan[];
+}
+
+/** Per-node highlight info threaded into rows during a search. */
+export interface HitInfo {
+  keySpans: MatchSpan[];
+  previewSpans: MatchSpan[];
+  isCurrent: boolean;
 }

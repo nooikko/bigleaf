@@ -1,10 +1,12 @@
 import { cn } from "@nok/ui/lib/utils";
 import { ChevronDown, ChevronRight } from "lucide-react";
-import type { TreeNode } from "./types";
+import { HighlightedText } from "@/features/search/highlighted-text";
+import type { HitInfo, TreeNode } from "./types";
 
 interface TreeRowProps {
   node: TreeNode;
   onToggle: (node: TreeNode) => void;
+  hitInfo: HitInfo | undefined;
 }
 
 const INDENT_PX = 16;
@@ -18,13 +20,19 @@ const KIND_CLASS: Record<TreeNode["kind"], string> = {
   null: "text-muted-foreground italic",
 };
 
-export const TreeRow = ({ node, onToggle }: TreeRowProps) => {
+export const TreeRow = ({ node, onToggle, hitInfo }: TreeRowProps) => {
   const expandable = (node.kind === "object" || node.kind === "array") && node.childCount > 0;
   return (
     <button
       type="button"
       onClick={() => onToggle(node)}
-      className="flex h-6 w-full items-center gap-1 px-2 text-left font-mono text-xs hover:bg-accent"
+      className={cn(
+        "flex h-6 w-full items-center gap-1 px-2 text-left font-mono text-xs hover:bg-accent",
+        hitInfo &&
+          (hitInfo.isCurrent
+            ? "bg-amber-100 dark:bg-amber-900/40"
+            : "bg-amber-50 dark:bg-amber-950/30"),
+      )}
       style={{ paddingLeft: `${node.depth * INDENT_PX + 8}px` }}
     >
       <span className="flex w-4 shrink-0 items-center justify-center text-muted-foreground">
@@ -39,8 +47,31 @@ export const TreeRow = ({ node, onToggle }: TreeRowProps) => {
           ))
         )}
       </span>
-      {node.key !== null && <span className="shrink-0 text-foreground/80">{node.key}:</span>}
-      <span className={cn("truncate", KIND_CLASS[node.kind])}>{node.preview}</span>
+      {node.key !== null && (
+        <span className="shrink-0 text-foreground/80">
+          {hitInfo ? (
+            <HighlightedText
+              text={node.key}
+              spans={hitInfo.keySpans}
+              isCurrent={hitInfo.isCurrent}
+            />
+          ) : (
+            node.key
+          )}
+          :
+        </span>
+      )}
+      <span className={cn("truncate", KIND_CLASS[node.kind])}>
+        {hitInfo ? (
+          <HighlightedText
+            text={node.preview}
+            spans={hitInfo.previewSpans}
+            isCurrent={hitInfo.isCurrent}
+          />
+        ) : (
+          node.preview
+        )}
+      </span>
     </button>
   );
 };

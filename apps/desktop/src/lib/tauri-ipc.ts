@@ -1,6 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import type { NodeRef, NodeSummary } from "@/features/json-tree/types";
+import type { NodeRef, NodeSummary, SearchHit, SearchQuery } from "@/features/json-tree/types";
 
 const JSON_EXTENSIONS = ["json", "jsonl", "ndjson", "geojson"];
 
@@ -39,3 +39,7 @@ export const getChildren = (node: NodeRef, offset: number, limit: number): Promi
 
 /** Fetches the raw JSON text of a node. */
 export const getValue = (node: NodeRef): Promise<string> => invoke<string>("get_value", { node });
+
+/** Runs a full-document search against the (already built) structural index. */
+export const searchFile = (query: SearchQuery): Promise<SearchHit[]> =>
+  invoke<SearchHit[]>("search", { query });
