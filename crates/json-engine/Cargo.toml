@@ -1,0 +1,18 @@
+[package]
+name = "json-engine"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+memmap2 = "0.9"
+serde = { workspace = true }
+serde_json = { workspace = true, features = ["raw_value"] }
+indexmap = { version = "2", features = ["serde"] }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true
