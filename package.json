@@ -1,0 +1,31 @@
+{
+  "name": "nok-json-viewer",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.26.2",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "lint": "biome check .",
+    "lint:fix": "biome check --write .",
+    "format": "biome format --write .",
+    "check": "pnpm run typecheck && pnpm run lint && pnpm run check:rust",
+    "check:rust": "cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings",
+    "lint:rust": "cargo clippy --workspace --all-targets -- -D warnings",
+    "fmt:rust": "cargo fmt --all",
+    "test:rust": "cargo test --workspace",
+    "tauri": "pnpm --filter @nok/desktop tauri",
+    "tauri:dev": "pnpm --filter @nok/desktop dev",
+    "tauri:build": "pnpm --filter @nok/desktop build:app"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.4.15",
+    "turbo": "2.9.14",
+    "typescript": "6.0.3"
+  }
+}
