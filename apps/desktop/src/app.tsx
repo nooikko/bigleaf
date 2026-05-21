@@ -1,21 +1,39 @@
 import { Button } from "@nok/ui/components";
-import { FolderOpen } from "lucide-react";
-import { useEffect, useMemo, useRef } from "react";
+import { FolderOpen, Settings } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useOpenFile } from "@/features/file-open/use-open-file";
 import { JsonTree, type JsonTreeHandle } from "@/features/json-tree/json-tree";
-import type { HitInfo } from "@/features/json-tree/types";
+import type { HitInfo, NodeSummary } from "@/features/json-tree/types";
 import { useFlatTree } from "@/features/json-tree/use-flat-tree";
 import { SearchBar } from "@/features/search/search-bar";
 import { useSearch } from "@/features/search/use-search";
+import { SessionPanel } from "@/features/sessions/session-panel";
 
 export const App = () => {
   const { nodes, reset, toggle, loadMore, expandPath } = useFlatTree();
-  const { open, fileName, error, isOpening, indexState, indexProgress } = useOpenFile(reset);
+  const rootRef = useRef<NodeSummary | null>(null);
+
+  const handleOpened = useCallback(
+    (root: NodeSummary) => {
+      rootRef.current = root;
+      reset(root);
+    },
+    [reset],
+  );
+  const { open, fileName, error, isOpening, indexState, indexProgress } = useOpenFile(handleOpened);
+
+  // Re-seed the tree from the root so re-fetched children pick up label changes.
+  const resetToRoot = useCallback(() => {
+    if (rootRef.current) {
+      reset(rootRef.current);
+    }
+  }, [reset]);
 
   const hasContent = nodes.length > 0;
   const indexReady = indexState === "ready" || indexState === "partial";
   const search = useSearch(indexReady);
 
+  const [panelOpen, setPanelOpen] = useState(false);
   const treeRef = useRef<JsonTreeHandle>(null);
   const currentHit = search.hits[search.currentIndex] ?? null;
 
@@ -57,20 +75,31 @@ export const App = () => {
           <FolderOpen />
           {isOpening ? "Opening…" : "Open JSON"}
         </Button>
-        <span className="truncate text-sm text-muted-foreground">{fileName ?? "No file open"}</span>
+        <span className="truncate text-muted-foreground text-sm">{fileName ?? "No file open"}</span>
         {indexState === "indexing" && (
-          <span className="shrink-0 text-xs text-muted-foreground">
+          <span className="shrink-0 text-muted-foreground text-xs">
             Indexing… {Math.round(indexProgress * 100)}%
           </span>
         )}
-        <div className="ml-auto">
-          {hasContent && <SearchBar search={search} disabled={!indexReady} />}
-        </div>
+        {hasContent && (
+          <div className="ml-auto flex items-center gap-1">
+            <SearchBar search={search} disabled={!indexReady} />
+            <Button
+              size="icon"
+              variant="ghost"
+              className="size-7"
+              onClick={() => setPanelOpen((open) => !open)}
+              title="File settings"
+            >
+              <Settings />
+            </Button>
+          </div>
+        )}
       </header>
       <main className="min-h-0 flex-1">
-        {error && <div className="p-4 text-sm text-destructive">{error}</div>}
+        {error && <div className="p-4 text-destructive text-sm">{error}</div>}
         {!error && !hasContent && (
-          <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
+          <div className="flex h-full items-center justify-center text-muted-foreground text-sm">
             Open a JSON file to explore it.
           </div>
         )}
@@ -84,6 +113,7 @@ export const App = () => {
           />
         )}
       </main>
+      {panelOpen && <SessionPanel onClose={() => setPanelOpen(false)} onApplied={resetToRoot} />}
     </div>
   );
 };

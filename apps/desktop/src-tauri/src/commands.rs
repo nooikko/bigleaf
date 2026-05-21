@@ -1,22 +1,26 @@
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
 use json_engine::{
-    search as engine_search, FileSession, NodeRef, NodeSummary, SearchHit, SearchQuery,
-    StructuralIndex,
+    search as engine_search, DerivedSchema, FileSession, NodeRef, NodeSummary, SearchHit,
+    SearchQuery, StructuralIndex,
 };
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 
+use crate::config::{self, FileConfig};
 use crate::ipc::ProgressEvent;
 
-/// Holds the single open document plus its structural index. A viewer inspects
-/// one file at a time, so a single slot per concern keeps the IPC surface and
-/// lifetime management simple. The index is `None` until the background build
-/// finishes (search waits for it).
+/// Holds the single open document, its structural index, and its per-file
+/// config. A viewer inspects one file at a time, so a single slot per concern
+/// keeps the IPC surface and lifetime management simple. The index is `None`
+/// until the background build finishes (search waits for it).
 #[derive(Default)]
 pub struct AppState {
     session: RwLock<Option<Arc<FileSession>>>,
     index: RwLock<Option<Arc<StructuralIndex>>>,
+    config: RwLock<Option<FileConfig>>,
+    path: RwLock<Option<PathBuf>>,
 }
 
 fn lock_poisoned() -> String {
@@ -34,10 +38,13 @@ pub async fn open_file(
 ) -> Result<NodeSummary, String> {
     let session = Arc::new(FileSession::open(&path).map_err(|e| e.to_string())?);
     let root = session.root().map_err(|e| e.to_string())?;
+    let config = config::load(&app, Path::new(&path)).unwrap_or_default();
     {
         let state = app.state::<AppState>();
         *state.session.write().map_err(|_| lock_poisoned())? = Some(Arc::clone(&session));
         *state.index.write().map_err(|_| lock_poisoned())? = None;
+        *state.config.write().map_err(|_| lock_poisoned())? = Some(config);
+        *state.path.write().map_err(|_| lock_poisoned())? = Some(PathBuf::from(&path));
     }
     spawn_index_build(app.clone(), session, channel);
     Ok(root)
@@ -77,7 +84,8 @@ fn spawn_index_build(app: AppHandle, session: Arc<FileSession>, channel: Channel
     });
 }
 
-/// Returns a page of the immediate children of `node`.
+/// Returns a page of the immediate children of `node`. Object children are
+/// labeled with the configured primary-display-key's value when set.
 #[tauri::command]
 pub async fn get_children(
     node: NodeRef,
@@ -85,9 +93,22 @@ pub async fn get_children(
     limit: usize,
     state: State<'_, AppState>,
 ) -> Result<Vec<NodeSummary>, String> {
+    let display_key = state
+        .config
+        .read()
+        .map_err(|_| lock_poisoned())?
+        .as_ref()
+        .and_then(|config| config.primary_display_key.clone());
     let guard = state.session.read().map_err(|_| lock_poisoned())?;
     let session = guard.as_ref().ok_or_else(|| "no file open".to_string())?;
-    json_engine::get_children(session.buffer(), node, offset, limit).map_err(|e| e.to_string())
+    json_engine::get_children(
+        session.buffer(),
+        node,
+        offset,
+        limit,
+        display_key.as_deref(),
+    )
+    .map_err(|e| e.to_string())
 }
 
 /// Returns the raw JSON text of `node` (used to show scalar/leaf values).
@@ -120,4 +141,56 @@ pub async fn search(
         .map(Arc::clone)
         .ok_or_else(|| "index not ready".to_string())?;
     engine_search(session.buffer(), index.as_ref(), &query).map_err(|e| e.to_string())
+}
+
+/// Derives the common schema of the root array's object records (sampled).
+#[tauri::command]
+pub async fn derive_schema(
+    sample_limit: usize,
+    state: State<'_, AppState>,
+) -> Result<DerivedSchema, String> {
+    let session = state
+        .session
+        .read()
+        .map_err(|_| lock_poisoned())?
+        .as_ref()
+        .map(Arc::clone)
+        .ok_or_else(|| "no file open".to_string())?;
+    json_engine::derive_schema(session.buffer(), sample_limit).map_err(|e| e.to_string())
+}
+
+/// Returns the persisted config for the open file (defaults if none).
+#[tauri::command]
+pub async fn get_session(state: State<'_, AppState>) -> Result<FileConfig, String> {
+    Ok(state
+        .config
+        .read()
+        .map_err(|_| lock_poisoned())?
+        .clone()
+        .unwrap_or_default())
+}
+
+/// Sets and persists the primary display key for the open file.
+#[tauri::command]
+pub async fn set_primary_display_key(
+    app: AppHandle,
+    key: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let path = state
+        .path
+        .read()
+        .map_err(|_| lock_poisoned())?
+        .clone()
+        .ok_or_else(|| "no file open".to_string())?;
+    let mut config = state
+        .config
+        .read()
+        .map_err(|_| lock_poisoned())?
+        .clone()
+        .unwrap_or_default();
+    config.primary_display_key = key;
+    let stamped = config::save(&app, &path, config)?;
+    *state.config.write().map_err(|_| lock_poisoned())? = Some(stamped);
+    Ok(())
 }

@@ -20,6 +20,7 @@ pub fn get_children(
     node: NodeRef,
     offset: usize,
     limit: usize,
+    display_key: Option<&str>,
 ) -> Result<Vec<NodeSummary>> {
     let slice = slice_of(buffer, node)?;
     let kind = kind_of(slice);
@@ -46,7 +47,13 @@ pub fn get_children(
             Some((start, end)) => Some(decode_key(&slice[start..end])?),
             None => None,
         };
-        out.push(summarize(buffer, key, text)?);
+        let mut summary = summarize(buffer, key, text)?;
+        if let Some(display_key) = display_key {
+            if summary.kind == NodeKind::Object {
+                summary.label = extract_label(text, display_key);
+            }
+        }
+        out.push(summary);
     }
     Ok(out)
 }
@@ -82,7 +89,46 @@ pub(crate) fn summarize(buffer: &[u8], key: Option<String>, text: &str) -> Resul
         kind,
         child_count,
         preview,
+        label: None,
     })
+}
+
+/// Finds `key` within the object JSON `object_text` and renders its scalar
+/// value as a short display label. Returns `None` if the key is absent or its
+/// value is a container (objects/arrays don't make useful record labels).
+fn extract_label(object_text: &str, key: &str) -> Option<String> {
+    let bytes = object_text.as_bytes();
+    let mut members = ChildScanner::new(bytes, NodeKind::Object).ok()?;
+    loop {
+        let member = match members.next_child() {
+            Ok(Some(member)) => member,
+            _ => return None,
+        };
+        let Some((start, end)) = member.key else {
+            continue;
+        };
+        let Ok(member_key) = decode_key(&bytes[start..end]) else {
+            continue;
+        };
+        if member_key == key {
+            return label_for_value(&bytes[member.start..member.end]);
+        }
+    }
+}
+
+/// Renders a scalar value's bytes as a label (strings are unescaped); container
+/// values yield `None`.
+fn label_for_value(value: &[u8]) -> Option<String> {
+    match kind_of(value) {
+        NodeKind::String => {
+            let decoded: String = serde_json::from_slice(value).ok()?;
+            Some(preview_scalar(&decoded))
+        }
+        NodeKind::Number | NodeKind::Bool | NodeKind::Null => {
+            Some(preview_scalar(std::str::from_utf8(value).ok()?))
+        }
+        NodeKind::Object | NodeKind::Array => None,
+    }
 }
 
 /// Counts a container's immediate children without allocating a value per

@@ -16,6 +16,7 @@ const toTreeNode = (summary: NodeSummary, depth: number): TreeNode => ({
   isExpanded: false,
   isLoading: false,
   loadedCount: 0,
+  label: summary.label,
 });
 
 const isExpandable = (node: TreeNode): boolean =>

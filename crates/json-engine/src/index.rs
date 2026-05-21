@@ -35,6 +35,8 @@ pub struct NodeSummary {
     pub kind: NodeKind,
     pub child_count: u64,
     pub preview: String,
+    /// The configured primary-display-key's value for object records, when set.
+    pub label: Option<String>,
 }
 
 /// Default ceiling on indexed nodes. Bounds worst-case index memory (~20 B per

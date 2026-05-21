@@ -1,4 +1,5 @@
 mod commands;
+mod config;
 mod ipc;
 
 use commands::AppState;
@@ -15,6 +16,9 @@ pub fn run() {
             commands::get_children,
             commands::get_value,
             commands::search,
+            commands::derive_schema,
+            commands::get_session,
+            commands::set_primary_display_key,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

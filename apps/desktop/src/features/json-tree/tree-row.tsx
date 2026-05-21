@@ -61,17 +61,21 @@ export const TreeRow = ({ node, onToggle, hitInfo }: TreeRowProps) => {
           :
         </span>
       )}
-      <span className={cn("truncate", KIND_CLASS[node.kind])}>
-        {hitInfo ? (
-          <HighlightedText
-            text={node.preview}
-            spans={hitInfo.previewSpans}
-            isCurrent={hitInfo.isCurrent}
-          />
-        ) : (
-          node.preview
-        )}
-      </span>
+      {node.label !== null ? (
+        <span className="truncate text-foreground">{node.label}</span>
+      ) : (
+        <span className={cn("truncate", KIND_CLASS[node.kind])}>
+          {hitInfo ? (
+            <HighlightedText
+              text={node.preview}
+              spans={hitInfo.previewSpans}
+              isCurrent={hitInfo.isCurrent}
+            />
+          ) : (
+            node.preview
+          )}
+        </span>
+      )}
     </button>
   );
 };

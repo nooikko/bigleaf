@@ -9,11 +9,13 @@ mod error;
 mod index;
 mod materialize;
 mod scan;
+mod schema;
 mod search;
 mod session;
 
 pub use error::{EngineError, Result};
 pub use index::{NodeKind, NodeRef, NodeSummary, StructuralIndex};
 pub use materialize::{get_children, get_value};
+pub use schema::{derive_schema, DerivedSchema, KeyStat};
 pub use search::{search, CharSpan, SearchHit, SearchMode, SearchQuery, SearchScope};
 pub use session::FileSession;

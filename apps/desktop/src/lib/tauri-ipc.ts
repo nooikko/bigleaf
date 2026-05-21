@@ -1,6 +1,13 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import type { NodeRef, NodeSummary, SearchHit, SearchQuery } from "@/features/json-tree/types";
+import type {
+  FileSchema,
+  NodeRef,
+  NodeSummary,
+  SearchHit,
+  SearchQuery,
+  SessionConfig,
+} from "@/features/json-tree/types";
 
 const JSON_EXTENSIONS = ["json", "jsonl", "ndjson", "geojson"];
 
@@ -43,3 +50,14 @@ export const getValue = (node: NodeRef): Promise<string> => invoke<string>("get_
 /** Runs a full-document search against the (already built) structural index. */
 export const searchFile = (query: SearchQuery): Promise<SearchHit[]> =>
   invoke<SearchHit[]>("search", { query });
+
+/** Derives the common schema of the root array's records (sampled). */
+export const deriveSchema = (sampleLimit: number): Promise<FileSchema> =>
+  invoke<FileSchema>("derive_schema", { sampleLimit });
+
+/** Returns the persisted session config for the open file. */
+export const getSession = (): Promise<SessionConfig> => invoke<SessionConfig>("get_session");
+
+/** Persists the primary display key for the open file. */
+export const setPrimaryDisplayKey = (key: string | null): Promise<void> =>
+  invoke<void>("set_primary_display_key", { key });

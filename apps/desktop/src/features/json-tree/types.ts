@@ -16,6 +16,8 @@ export interface NodeSummary {
   kind: NodeKind;
   childCount: number;
   preview: string;
+  /** Primary-display-key value for object records, when configured. */
+  label: string | null;
 }
 
 /** A node as tracked in the flattened, virtualized tree view. */
@@ -32,6 +34,7 @@ export interface TreeNode {
   isLoading: boolean;
   /** How many of `childCount` children are currently spliced into the view. */
   loadedCount: number;
+  label: string | null;
 }
 
 export type SearchScope = "keys" | "values" | "both";
@@ -66,4 +69,21 @@ export interface HitInfo {
   keySpans: MatchSpan[];
   previewSpans: MatchSpan[];
   isCurrent: boolean;
+}
+
+/** One key in the derived record schema. */
+export interface SchemaKey {
+  key: string;
+  count: number;
+}
+
+/** Mirrors the engine's `DerivedSchema`. */
+export interface FileSchema {
+  totalRecords: number;
+  keys: SchemaKey[];
+}
+
+/** Mirrors the relevant part of the persisted `FileConfig`. */
+export interface SessionConfig {
+  primaryDisplayKey: string | null;
 }
