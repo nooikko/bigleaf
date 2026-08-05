@@ -91,8 +91,7 @@ pub fn search(
         let mut matched = false;
 
         if want_keys {
-            if let Some(span) = index.key_span(i) {
-                let raw = slice(buffer, span);
+            if let Some(raw) = index.key_span(i).and_then(|span| slice(buffer, span)) {
                 // `key_span` covers the *quoted* key. Matching the raw span
                 // would let a pattern containing a quote match the delimiter
                 // rather than the key's text — a hit with nothing to highlight.
@@ -120,11 +119,12 @@ pub fn search(
         }
 
         if want_values && is_scalar(index.kind_at(i)) {
-            let raw = slice(buffer, index.node_ref(i));
-            if matcher.is_match(raw) {
-                matched = true;
-                if let Ok(text) = std::str::from_utf8(raw) {
-                    preview_spans = matcher.spans_utf16(&preview_scalar(text));
+            if let Some(raw) = slice(buffer, index.node_ref(i)) {
+                if matcher.is_match(raw) {
+                    matched = true;
+                    if let Ok(text) = std::str::from_utf8(raw) {
+                        preview_spans = matcher.spans_utf16(&preview_scalar(text));
+                    }
                 }
             }
         }
@@ -148,8 +148,16 @@ fn is_scalar(kind: NodeKind) -> bool {
     )
 }
 
-fn slice(buffer: &[u8], node: NodeRef) -> &[u8] {
-    &buffer[node.offset as usize..(node.offset + node.len) as usize]
+/// The bytes of `node`, or `None` if its range falls outside `buffer`.
+///
+/// Returning an option rather than slicing directly is deliberate: an index and
+/// a buffer that do not belong together would otherwise panic here, taking down
+/// the command thread. Callers skip the node instead, so a mismatch degrades to
+/// missing results rather than a crash.
+fn slice(buffer: &[u8], node: NodeRef) -> Option<&[u8]> {
+    let start = usize::try_from(node.offset).ok()?;
+    let end = start.checked_add(usize::try_from(node.len).ok()?)?;
+    buffer.get(start..end)
 }
 
 /// Strips the surrounding quotes from a raw key span.

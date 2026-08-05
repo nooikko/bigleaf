@@ -57,3 +57,16 @@ fn every_hit_carries_a_highlight() {
         );
     }
 }
+
+#[test]
+fn a_mismatched_index_and_buffer_do_not_panic() {
+    // The state the open-race used to produce: an index built over one file,
+    // handed a different (smaller) file's buffer. This panicked, taking the
+    // command thread with it. It must now degrade to missing results.
+    let big = br#"[{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"}]"#;
+    let small = br#"[1]"#;
+    let index = StructuralIndex::build(big, |_, _| {}).expect("build");
+
+    let hits = search(small, &index, &query("v", SearchScope::Both)).expect("search must not fail");
+    assert!(hits.is_empty(), "out-of-range nodes should be skipped");
+}
