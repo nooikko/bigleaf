@@ -198,6 +198,49 @@ scaled with file size; this is O(1)). Touches the backend (`root_shell`,
 `countPending` flag on `NodeSummary`/`TreeNode`, end-of-page detection in `loadMore`/`expand`,
 `patchRootNode` on `indexComplete`).
 
+### Index-backed child counts — shipped
+
+`get_children` had to walk each child **in full** to count it, so summarizing a
+page cost the size of the children, not the size of the page. The count was the
+only reason the walk could not stop after the few children the preview needs.
+
+The obstacle was never speed, it was **meaning**. The displayed count was
+view-dependent (`hidden_fields` reduced it) while the index is render-agnostic by
+construction — it takes only bytes. A render-agnostic structure cannot answer a
+render-dependent question, so every attempt to source counts from the index
+diverged. It had already diverged in shipped code: an object root with a hidden
+field backfilled `{ 4 keys }` from the index, listed 3 rows, and then had the
+number rewritten to 3 by end-of-page detection.
+
+The rule is now explicit: **`child_count` is structural.** It counts what the
+document contains, not what survives filtering. Hiding a key removes its row
+without changing how many children a node has. Consequences:
+
+- `StructuralIndex` carries a `child_counts` column (~4 B/node) so a count is an
+  O(1) lookup after a binary search on `offsets`, rather than a scan of the
+  node's descendant range.
+- The preview walk stops once the preview and any display-key label are settled.
+  It cannot stop early when the display key sits late in a record — the label
+  still has to be found.
+- Paging termination moved off `childCount` onto a short-page signal
+  (`allLoaded`). A short page means the scanner was exhausted, which stays true
+  under filtering; comparing `loadedCount` to a structural total does not.
+- Supplying the index is an accelerator, never a change in result. Tests assert
+  indexed and unindexed summaries are identical.
+
+Measured with `cargo run --release --example bench-children` (28.3 MB, 2,000
+records × 300 keys, 602 K nodes, page of 100):
+
+| | time | vs. baseline |
+|---|---|---|
+| `get_children` without index | 1.848 ms | — |
+| `get_children` with index | 0.614 ms | **3.0×** |
+| with a display key on the *last* key of each record | 1.854 ms | 1.0× (walk cannot stop early) |
+
+The gain scales with how wide the children are, since it removes work
+proportional to child size. It does nothing for narrow records, where the walk
+was already short.
+
 ### Open decision
 Stage C (true SIMD structural indexing) is the only item requiring a policy call: a localized
 `#[allow(unsafe_code)]` for `core::arch` intrinsics (mirroring the existing audited mmap
