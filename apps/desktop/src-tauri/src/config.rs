@@ -44,7 +44,17 @@ pub fn save(app: &AppHandle, source: &Path, mut config: FileConfig) -> Result<Fi
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     let json = serde_json::to_string_pretty(&config).map_err(|e| e.to_string())?;
-    fs::write(&path, json).map_err(|e| e.to_string())?;
+    // Write to a sibling temp file and rename over the target. `fs::write`
+    // truncates in place, so an interrupted write leaves invalid JSON that
+    // `load` silently discards — the user's settings would revert to defaults
+    // with no error. Rename is atomic on the same filesystem, so a reader sees
+    // either the old file or the new one, never a half-written one.
+    let temp = path.with_extension("json.tmp");
+    fs::write(&temp, json).map_err(|e| e.to_string())?;
+    if let Err(error) = fs::rename(&temp, &path) {
+        let _ = fs::remove_file(&temp);
+        return Err(error.to_string());
+    }
     Ok(config)
 }
 
