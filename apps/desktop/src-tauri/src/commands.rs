@@ -127,6 +127,16 @@ pub async fn get_children(
         .as_ref()
         .map(Arc::clone)
         .ok_or_else(|| "no file open".to_string())?;
+    // Once built, the index answers each child's count outright, so the preview
+    // walk can stop after a few children instead of running to the end of every
+    // one. Before it exists this is `None` and the walk counts as it goes — the
+    // results are identical either way, only the work differs.
+    let index = state
+        .index
+        .read()
+        .map_err(|_| lock_poisoned())?
+        .as_ref()
+        .map(Arc::clone);
     // Summarizing a page is CPU-bound and scales with the children's size, so
     // it belongs on the blocking pool, not the async runtime shared with every
     // other command.
@@ -135,7 +145,7 @@ pub async fn get_children(
             display_key: display_key.as_deref(),
             hidden_fields: &hidden_fields,
             preview_fields: &preview_fields,
-            index: None,
+            index: index.as_deref(),
         };
         json_engine::get_children(session.buffer(), node, offset, limit, &options)
     })
