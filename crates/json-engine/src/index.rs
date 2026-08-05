@@ -79,6 +79,11 @@ pub struct StructuralIndex {
     key_lengths: Vec<u32>, // byte length of the quoted key (0 = no key, e.g. array element)
     kinds: Vec<NodeKind>,
     parents: Vec<u32>, // NO_PARENT for the root
+    /// Number of immediate children per node, accumulated as each child is
+    /// pushed. Counting on demand would mean scanning the node's descendant
+    /// range; this trades ~4 bytes per node for an O(1) lookup, which is what
+    /// lets `get_children` summarize a container without walking all of it.
+    child_counts: Vec<u32>,
     partial: bool,
 }
 
@@ -145,6 +150,11 @@ impl StructuralIndex {
                     .iter()
                     .map(|&p| if p == NO_PARENT { 0 } else { p + base }),
             );
+            // Child counts are position-independent, so they carry over as-is —
+            // but each element's local root becomes a child of the global array
+            // root, which `push` is not doing for us on this path.
+            index.child_counts.extend_from_slice(&sub.child_counts);
+            index.child_counts[0] += 1;
             base += n as u32;
             if index.offsets.len() >= reported + PROGRESS_INTERVAL {
                 reported = index.offsets.len();
@@ -334,6 +344,7 @@ impl StructuralIndex {
         self.key_lengths.reserve(n);
         self.kinds.reserve(n);
         self.parents.reserve(n);
+        self.child_counts.reserve(n);
     }
 
     /// Releases capacity left over from geometric growth, sizing each array to
@@ -345,6 +356,7 @@ impl StructuralIndex {
         self.key_lengths.shrink_to_fit();
         self.kinds.shrink_to_fit();
         self.parents.shrink_to_fit();
+        self.child_counts.shrink_to_fit();
     }
 
     fn push(
@@ -363,6 +375,10 @@ impl StructuralIndex {
         self.key_lengths.push(key_len);
         self.kinds.push(kind);
         self.parents.push(parent);
+        self.child_counts.push(0);
+        if parent != NO_PARENT {
+            self.child_counts[parent as usize] += 1;
+        }
         slot
     }
 
@@ -377,10 +393,28 @@ impl StructuralIndex {
         self.partial
     }
 
-    /// Number of immediate children of the root (nodes whose parent is slot 0).
-    /// Used to backfill the root's deferred child count once the build finishes.
+    /// Number of immediate children of the root. Used to backfill the root's
+    /// deferred child count once the build finishes.
     pub fn root_child_count(&self) -> u64 {
-        self.parents.iter().filter(|&&p| p == 0).count() as u64
+        self.child_count_at(0).unwrap_or(0)
+    }
+
+    /// Number of immediate children of node `i`.
+    pub fn child_count_at(&self, i: usize) -> Option<u64> {
+        self.child_counts.get(i).map(|&n| u64::from(n))
+    }
+
+    /// The slot holding the node that starts at `offset`, if it was indexed.
+    ///
+    /// Every node begins at a distinct byte and the build is pre-order, so
+    /// `offsets` is strictly ascending and a binary search is exact. Returns
+    /// `None` for a byte range the index never reached (a partial index), so
+    /// callers fall back to scanning rather than reporting a wrong count.
+    pub fn slot_for_offset(&self, offset: u64) -> Option<usize> {
+        if offset > u64::from(u32::MAX) {
+            return None;
+        }
+        self.offsets.binary_search(&(offset as u32)).ok()
     }
 
     /// The byte range of node `i`.
