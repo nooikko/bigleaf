@@ -120,15 +120,27 @@ pub async fn get_children(
             )
         })
     };
-    let guard = state.session.read().map_err(|_| lock_poisoned())?;
-    let session = guard.as_ref().ok_or_else(|| "no file open".to_string())?;
-    let options = RenderOptions {
-        display_key: display_key.as_deref(),
-        hidden_fields: &hidden_fields,
-        preview_fields: &preview_fields,
-    };
-    json_engine::get_children(session.buffer(), node, offset, limit, &options)
-        .map_err(|e| e.to_string())
+    let session = state
+        .session
+        .read()
+        .map_err(|_| lock_poisoned())?
+        .as_ref()
+        .map(Arc::clone)
+        .ok_or_else(|| "no file open".to_string())?;
+    // Summarizing a page walks each child in full to count it, so this is
+    // CPU-bound and scales with the children's size — it belongs on the
+    // blocking pool, not on the async runtime shared with every other command.
+    tauri::async_runtime::spawn_blocking(move || {
+        let options = RenderOptions {
+            display_key: display_key.as_deref(),
+            hidden_fields: &hidden_fields,
+            preview_fields: &preview_fields,
+        };
+        json_engine::get_children(session.buffer(), node, offset, limit, &options)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
 }
 
 /// Returns the raw JSON text of `node` (used to show scalar/leaf values).
@@ -184,7 +196,14 @@ pub async fn derive_schema(
         .as_ref()
         .map(Arc::clone)
         .ok_or_else(|| "no file open".to_string())?;
-    json_engine::derive_schema(session.buffer(), sample_limit).map_err(|e| e.to_string())
+    // Deriving the schema scans the root value's full extent before sampling,
+    // so it is O(file) and must not run on the async runtime.
+    tauri::async_runtime::spawn_blocking(move || {
+        json_engine::derive_schema(session.buffer(), sample_limit)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
 }
 
 /// Returns the persisted config for the open file (defaults if none).
