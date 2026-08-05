@@ -46,6 +46,12 @@ export const useOpenFile = (
           break;
         case "error":
           setIndexState("error");
+          // Surface it, don't just log it. The open path renders the tree from
+          // an O(1) root shell before the index runs, so a file the index later
+          // rejects (multi-document input, malformed values) is already on
+          // screen showing only its first value. Setting the error replaces
+          // that misleading tree with the reason.
+          setError(event.message);
           logger.error({ err: event.message }, "index build failed");
           break;
       }
