@@ -201,8 +201,20 @@ impl Matcher {
 
     /// All non-overlapping match ranges in `text`, as UTF-16 spans.
     fn spans_utf16(&self, text: &str) -> Vec<CharSpan> {
-        let bytes = text.as_bytes();
-        let mut spans = Vec::new();
+        let ranges = self.match_ranges(text.as_bytes());
+        let mut walker = Utf16Walker::new(text);
+        ranges
+            .into_iter()
+            .map(|(start, end)| CharSpan {
+                start: walker.units_before(start),
+                end: walker.units_before(end),
+            })
+            .collect()
+    }
+
+    /// Byte ranges of every non-overlapping match, in ascending order.
+    fn match_ranges(&self, bytes: &[u8]) -> Vec<(usize, usize)> {
+        let mut ranges = Vec::new();
         match self {
             Self::Plain(finder) => {
                 let needle_len = finder.needle().len();
@@ -210,7 +222,7 @@ impl Matcher {
                 while let Some(pos) = finder.find(&bytes[from..]) {
                     let start = from + pos;
                     let end = start + needle_len;
-                    spans.push(byte_range_to_utf16(text, start, end));
+                    ranges.push((start, end));
                     from = end;
                 }
             }
@@ -219,38 +231,51 @@ impl Matcher {
                 // the haystack (ASCII-only fold), so we use the configured
                 // needle_len directly rather than the match's reported end.
                 for m in ac.find_iter(bytes) {
-                    let start = m.start();
-                    let end = start + *needle_len;
-                    spans.push(byte_range_to_utf16(text, start, end));
+                    ranges.push((m.start(), m.start() + *needle_len));
                 }
             }
             Self::Regex(regex) => {
                 for m in regex.find_iter(bytes) {
-                    spans.push(byte_range_to_utf16(text, m.start(), m.end()));
+                    ranges.push((m.start(), m.end()));
                 }
             }
         }
-        spans
+        ranges
     }
 }
 
-/// Converts a byte range (on UTF-8 char boundaries) into a UTF-16 code-unit
-/// span, so the frontend can `slice` the same string it renders.
-fn byte_range_to_utf16(text: &str, byte_start: usize, byte_end: usize) -> CharSpan {
-    let mut before = 0u32;
-    let mut within = 0u32;
-    for (idx, ch) in text.char_indices() {
-        let units = ch.len_utf16() as u32;
-        if idx < byte_start {
-            before += units;
-        } else if idx < byte_end {
-            within += units;
-        } else {
-            break;
+/// Converts ascending byte offsets into UTF-16 code-unit counts in a single
+/// forward pass over the text.
+///
+/// Previews are no longer truncated, so a match-heavy multi-kilobyte value used
+/// to cost a full rescan of the string *per match* — quadratic in the value's
+/// length. Matches arrive in ascending order, so the walk only ever moves
+/// forward and the whole set costs one pass.
+struct Utf16Walker<'a> {
+    chars: std::str::CharIndices<'a>,
+    byte: usize,
+    units: u32,
+}
+
+impl<'a> Utf16Walker<'a> {
+    fn new(text: &'a str) -> Self {
+        Self {
+            chars: text.char_indices(),
+            byte: 0,
+            units: 0,
         }
     }
-    CharSpan {
-        start: before,
-        end: before + within,
+
+    /// UTF-16 units preceding byte offset `target`, which must be greater than
+    /// or equal to the previous call's target.
+    fn units_before(&mut self, target: usize) -> u32 {
+        while self.byte < target {
+            let Some((idx, ch)) = self.chars.next() else {
+                break;
+            };
+            self.byte = idx + ch.len_utf8();
+            self.units += ch.len_utf16() as u32;
+        }
+        self.units
     }
 }
