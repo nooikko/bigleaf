@@ -61,3 +61,11 @@ export const getSession = (): Promise<SessionConfig> => invoke<SessionConfig>("g
 /** Persists the primary display key for the open file. */
 export const setPrimaryDisplayKey = (key: string | null): Promise<void> =>
   invoke<void>("set_primary_display_key", { key });
+
+/** Persists the list of object keys to hide everywhere. */
+export const setHiddenFields = (fields: string[]): Promise<void> =>
+  invoke<void>("set_hidden_fields", { fields });
+
+/** Persists the ordered list of object keys to inline in container previews. */
+export const setPreviewFields = (fields: string[]): Promise<void> =>
+  invoke<void>("set_preview_fields", { fields });

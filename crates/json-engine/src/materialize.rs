@@ -1,12 +1,39 @@
-use std::fmt;
-
-use serde::de::{Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
-
 use crate::error::{EngineError, Result};
 use crate::index::{NodeKind, NodeRef, NodeSummary};
 use crate::scan::{classify, kind_of, skip_ws, ChildScanner};
 
-const PREVIEW_MAX_CHARS: usize = 80;
+/// Upper bound on a scalar preview's length, in characters. This is a safety
+/// valve against pathological multi-megabyte string values (which would bloat
+/// IPC payloads and the DOM) — **not** a display choice. Ordinary long text is
+/// returned in full and wraps in the tree; only a value past this limit is
+/// clipped (with an ellipsis), and its complete text stays available via
+/// [`get_value`].
+const PREVIEW_SAFETY_LIMIT: usize = 100_000;
+
+/// How many of a container's immediate children to peek into when composing a
+/// content-bearing preview. Past this we emit a `+N` continuation marker.
+const INLINE_PREVIEW_ITEMS: usize = 3;
+
+/// Maximum characters per inlined child value in a container preview. Strings
+/// past this get clipped with an ellipsis; the full value remains reachable by
+/// expanding the row.
+const INLINE_PREVIEW_VALUE_CHARS: usize = 24;
+
+/// Total character budget for a container preview, including punctuation. We
+/// stop appending children once this is reached even if `INLINE_PREVIEW_ITEMS`
+/// hasn't been hit, so very wide first children don't push the preview off
+/// screen.
+const INLINE_PREVIEW_TOTAL_CHARS: usize = 80;
+
+/// Per-file render preferences applied when summarizing children: hides
+/// specific object keys entirely, pins a `display_key` as each record's label,
+/// and lets the user choose which keys appear in object previews.
+#[derive(Default, Debug, Clone)]
+pub struct RenderOptions<'a> {
+    pub display_key: Option<&'a str>,
+    pub hidden_fields: &'a [String],
+    pub preview_fields: &'a [String],
+}
 
 /// Returns the immediate children of `node`, paginated by `offset`/`limit`.
 ///
@@ -14,13 +41,14 @@ const PREVIEW_MAX_CHARS: usize = 80;
 /// range without parsing its contents, so we can **stop as soon as the page is
 /// full**. Expanding the root of a multi-gigabyte array therefore touches only
 /// the bytes up to `offset + limit`, never the whole document. Scalars have no
-/// children and yield an empty list.
+/// children and yield an empty list. Keys listed in `options.hidden_fields` are
+/// dropped before they count against `limit`.
 pub fn get_children(
     buffer: &[u8],
     node: NodeRef,
     offset: usize,
     limit: usize,
-    display_key: Option<&str>,
+    options: &RenderOptions<'_>,
 ) -> Result<Vec<NodeSummary>> {
     let slice = slice_of(buffer, node)?;
     let kind = kind_of(slice);
@@ -29,26 +57,30 @@ pub fn get_children(
     }
 
     let mut scanner = ChildScanner::new(slice, kind)?;
-    for _ in 0..offset {
-        if scanner.next_child()?.is_none() {
-            return Ok(Vec::new());
-        }
-    }
-
+    // Offset is over post-filter children, so we have to peek + skip hidden
+    // ones while honoring the offset cursor.
+    let mut skipped = 0usize;
     let mut out = Vec::new();
     while out.len() < limit {
         let Some(child) = scanner.next_child()? else {
             break;
         };
-        // `&slice[..]` shares the mmap's backing memory, so `summarize` recovers
-        // the child's absolute offset by pointer math (see `offset_in`).
         let text = std::str::from_utf8(&slice[child.start..child.end])?;
         let key = match child.key {
             Some((start, end)) => Some(decode_key(&slice[start..end])?),
             None => None,
         };
-        let mut summary = summarize(buffer, key, text)?;
-        if let Some(display_key) = display_key {
+        if let Some(k) = key.as_deref() {
+            if options.hidden_fields.iter().any(|h| h == k) {
+                continue;
+            }
+        }
+        if skipped < offset {
+            skipped += 1;
+            continue;
+        }
+        let mut summary = summarize_with_options(buffer, key, text, options)?;
+        if let Some(display_key) = options.display_key {
             if summary.kind == NodeKind::Object {
                 summary.label = extract_label(text, display_key);
             }
@@ -111,16 +143,22 @@ pub fn get_value(buffer: &[u8], node: NodeRef) -> Result<String> {
 /// Builds a [`NodeSummary`] for the raw JSON `text`, which must be a subslice
 /// of `buffer` so its absolute byte offset can be recovered by pointer math.
 pub(crate) fn summarize(buffer: &[u8], key: Option<String>, text: &str) -> Result<NodeSummary> {
+    summarize_with_options(buffer, key, text, &RenderOptions::default())
+}
+
+/// Same as [`summarize`] but threads render options through so object previews
+/// can use the configured `preview_fields` (and honor hidden fields when
+/// counting/inlining children).
+pub(crate) fn summarize_with_options(
+    buffer: &[u8],
+    key: Option<String>,
+    text: &str,
+    options: &RenderOptions<'_>,
+) -> Result<NodeSummary> {
     let kind = kind_of(text.as_bytes());
     let (child_count, preview) = match kind {
-        NodeKind::Object => {
-            let len = count_children(text.as_bytes(), kind)?;
-            (len, format!("{{ {} }}", count_label(len, "key")))
-        }
-        NodeKind::Array => {
-            let len = count_children(text.as_bytes(), kind)?;
-            (len, format!("[ {} ]", count_label(len, "item")))
-        }
+        NodeKind::Object => container_preview(text.as_bytes(), kind, options)?,
+        NodeKind::Array => container_preview(text.as_bytes(), kind, options)?,
         _ => (0, preview_scalar(text)),
     };
 
@@ -136,6 +174,140 @@ pub(crate) fn summarize(buffer: &[u8], key: Option<String>, text: &str) -> Resul
         label: None,
         count_pending: false,
     })
+}
+
+/// Builds a content-bearing preview for a container by peeking at its
+/// children — `{ uuid: "1780…", name: "Caffeine timing", +5 }` rather than a
+/// generic `{ 7 keys }`. Objects respect `options.preview_fields` (specific
+/// keys, in the order given) when set; otherwise the first few children get
+/// inlined. Hidden fields never appear in the preview and don't count toward
+/// the displayed total.
+fn container_preview(
+    bytes: &[u8],
+    kind: NodeKind,
+    options: &RenderOptions<'_>,
+) -> Result<(u64, String)> {
+    let (open, close, item_word) = match kind {
+        NodeKind::Object => ('{', '}', "key"),
+        NodeKind::Array => ('[', ']', "item"),
+        _ => return Err(EngineError::InvalidNode),
+    };
+
+    // Walk once: count post-filter children, and either remember keyed entries
+    // for a preview_fields lookup (objects with config) or eagerly inline up to
+    // the first few (everything else).
+    let use_preview_fields = kind == NodeKind::Object && !options.preview_fields.is_empty();
+    let mut scanner = ChildScanner::new(bytes, kind)?;
+    let mut count: u64 = 0;
+    let mut inlined: Vec<String> = Vec::with_capacity(INLINE_PREVIEW_ITEMS);
+    let mut budget_exhausted = false;
+    let mut keyed: Vec<(String, String)> = Vec::new();
+
+    while let Some(child) = scanner.next_child()? {
+        let key_text = match child.key {
+            Some((ks, ke)) => Some(decode_key(&bytes[ks..ke])?),
+            None => None,
+        };
+        if let Some(k) = key_text.as_deref() {
+            if options.hidden_fields.iter().any(|h| h == k) {
+                continue;
+            }
+        }
+        count += 1;
+        let value_bytes = &bytes[child.start..child.end];
+
+        if use_preview_fields {
+            if let Some(k) = key_text {
+                if options.preview_fields.iter().any(|p| p == &k) {
+                    keyed.push((k, render_value_short(value_bytes)));
+                }
+            }
+            continue;
+        }
+
+        if budget_exhausted || inlined.len() >= INLINE_PREVIEW_ITEMS {
+            continue;
+        }
+        let rendered = render_child_inline(value_bytes, key_text.as_deref());
+        let projected: usize = inlined.iter().map(String::len).sum::<usize>() + rendered.len() + 4;
+        if projected > INLINE_PREVIEW_TOTAL_CHARS && !inlined.is_empty() {
+            budget_exhausted = true;
+            continue;
+        }
+        inlined.push(rendered);
+    }
+
+    if use_preview_fields {
+        // Render selected keys in the order the user configured (sorted by the
+        // position in `preview_fields`), regardless of document order.
+        let mut ordered: Vec<String> = Vec::with_capacity(keyed.len());
+        for wanted in options.preview_fields {
+            if let Some(idx) = keyed.iter().position(|(k, _)| k == wanted) {
+                let (k, v) = keyed.remove(idx);
+                ordered.push(format!("{}: {}", k, v));
+            }
+        }
+        inlined = ordered;
+    }
+
+    if count == 0 {
+        return Ok((0, format!("{}{}", open, close)));
+    }
+
+    let remaining = (count as usize).saturating_sub(inlined.len());
+    let mut body = inlined.join(", ");
+    if remaining > 0 {
+        if !body.is_empty() {
+            body.push_str(", ");
+        }
+        body.push_str(&format!("+{} {}", remaining, item_word));
+        if remaining != 1 {
+            body.push('s');
+        }
+    }
+    Ok((count, format!("{} {} {}", open, body, close)))
+}
+
+/// Renders one child of a container in the inline preview. Object members are
+/// `key: value`; array elements are just `value`. Containers stay opaque
+/// (`{…}` / `[…]`) so a deep tree doesn't blow the budget recursively.
+fn render_child_inline(value_bytes: &[u8], key: Option<&str>) -> String {
+    let value = render_value_short(value_bytes);
+    match key {
+        Some(k) => format!("{}: {}", k, value),
+        None => value,
+    }
+}
+
+/// Renders a single JSON value as a short, single-line preview suitable for
+/// inlining into a parent container's preview. Strings stay quoted; nested
+/// containers are summarized opaquely.
+fn render_value_short(value_bytes: &[u8]) -> String {
+    match kind_of(value_bytes) {
+        NodeKind::String => {
+            let decoded: String =
+                serde_json::from_slice::<String>(value_bytes).unwrap_or_else(|_| String::new());
+            let clipped = clip_chars(&decoded, INLINE_PREVIEW_VALUE_CHARS);
+            format!("\"{}\"", clipped)
+        }
+        NodeKind::Number | NodeKind::Bool | NodeKind::Null => std::str::from_utf8(value_bytes)
+            .map(|s| clip_chars(s.trim(), INLINE_PREVIEW_VALUE_CHARS))
+            .unwrap_or_default(),
+        NodeKind::Object => "{…}".to_string(),
+        NodeKind::Array => "[…]".to_string(),
+    }
+}
+
+/// Clips `text` to at most `max` characters, appending an ellipsis when the
+/// original was longer.
+fn clip_chars(text: &str, max: usize) -> String {
+    let mut iter = text.chars();
+    let prefix: String = iter.by_ref().take(max).collect();
+    if iter.next().is_some() {
+        format!("{}…", prefix)
+    } else {
+        prefix
+    }
 }
 
 /// Finds `key` within the object JSON `object_text` and renders its scalar
@@ -176,52 +348,6 @@ fn label_for_value(value: &[u8]) -> Option<String> {
     }
 }
 
-/// Counts a container's immediate children without allocating a value per
-/// element (each is consumed as [`IgnoredAny`]). serde_json drives the parse,
-/// so this also validates the bytes; it is a single structural pass with no
-/// per-element heap traffic.
-fn count_children(bytes: &[u8], kind: NodeKind) -> Result<u64> {
-    let mut de = serde_json::Deserializer::from_slice(bytes);
-    let count = match kind {
-        NodeKind::Object => (&mut de).deserialize_map(Counter)?,
-        NodeKind::Array => (&mut de).deserialize_seq(Counter)?,
-        _ => 0,
-    };
-    Ok(count)
-}
-
-struct Counter;
-
-impl<'de> Visitor<'de> for Counter {
-    type Value = u64;
-
-    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str("a JSON array or object")
-    }
-
-    fn visit_seq<A>(self, mut seq: A) -> std::result::Result<u64, A::Error>
-    where
-        A: SeqAccess<'de>,
-    {
-        let mut count = 0;
-        while seq.next_element::<IgnoredAny>()?.is_some() {
-            count += 1;
-        }
-        Ok(count)
-    }
-
-    fn visit_map<A>(self, mut map: A) -> std::result::Result<u64, A::Error>
-    where
-        A: MapAccess<'de>,
-    {
-        let mut count = 0;
-        while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {
-            count += 1;
-        }
-        Ok(count)
-    }
-}
-
 fn slice_of(buffer: &[u8], node: NodeRef) -> Result<&[u8]> {
     let start = node.offset as usize;
     let end = start
@@ -242,20 +368,17 @@ fn offset_in(buffer: &[u8], text: &str) -> u64 {
     (here - base) as u64
 }
 
-/// Trims and truncates raw scalar text into a short, display-ready preview.
+/// Trims raw scalar text into a display-ready preview. The full value is
+/// returned so the UI can show it in its entirety (the tree wraps long text);
+/// only pathologically long values are clipped at [`PREVIEW_SAFETY_LIMIT`],
+/// with an ellipsis to signal the elision.
 pub(crate) fn preview_scalar(text: &str) -> String {
     let trimmed = text.trim();
-    if trimmed.chars().count() <= PREVIEW_MAX_CHARS {
-        return trimmed.to_string();
-    }
-    let truncated: String = trimmed.chars().take(PREVIEW_MAX_CHARS).collect();
-    format!("{truncated}…")
-}
-
-fn count_label(n: u64, singular: &str) -> String {
-    if n == 1 {
-        format!("1 {singular}")
+    let mut chars = trimmed.chars();
+    let prefix: String = chars.by_ref().take(PREVIEW_SAFETY_LIMIT).collect();
+    if chars.next().is_some() {
+        format!("{prefix}…")
     } else {
-        format!("{n} {singular}s")
+        prefix
     }
 }

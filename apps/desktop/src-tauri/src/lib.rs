@@ -19,6 +19,8 @@ pub fn run() {
             commands::derive_schema,
             commands::get_session,
             commands::set_primary_display_key,
+            commands::set_hidden_fields,
+            commands::set_preview_fields,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

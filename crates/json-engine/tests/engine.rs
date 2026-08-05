@@ -24,15 +24,28 @@ fn paginates_and_types_children() {
     let file = temp_json(r#"{"a":1,"b":[10,20,30],"c":{"d":true}}"#);
     let session = FileSession::open(file.path()).expect("open");
     let root = session.root().expect("root");
-    let children = get_children(session.buffer(), root.node, 0, 100, None).expect("children");
+    let children = get_children(
+        session.buffer(),
+        root.node,
+        0,
+        100,
+        &json_engine::RenderOptions::default(),
+    )
+    .expect("children");
     assert_eq!(children.len(), 3);
     assert_eq!(children[0].key.as_deref(), Some("a"));
     assert_eq!(children[0].kind, NodeKind::Number);
     assert_eq!(children[1].kind, NodeKind::Array);
     assert_eq!(children[1].child_count, 3);
 
-    let array_items =
-        get_children(session.buffer(), children[1].node, 0, 2, None).expect("array page");
+    let array_items = get_children(
+        session.buffer(),
+        children[1].node,
+        0,
+        2,
+        &json_engine::RenderOptions::default(),
+    )
+    .expect("array page");
     assert_eq!(array_items.len(), 2);
     assert_eq!(array_items[0].kind, NodeKind::Number);
     assert_eq!(array_items[0].preview, "10");
@@ -43,8 +56,22 @@ fn reads_nested_scalar_value() {
     let file = temp_json(r#"{"c":{"d":true}}"#);
     let session = FileSession::open(file.path()).expect("open");
     let root = session.root().expect("root");
-    let c = &get_children(session.buffer(), root.node, 0, 10, None).expect("children")[0];
-    let d = &get_children(session.buffer(), c.node, 0, 10, None).expect("children")[0];
+    let c = &get_children(
+        session.buffer(),
+        root.node,
+        0,
+        10,
+        &json_engine::RenderOptions::default(),
+    )
+    .expect("children")[0];
+    let d = &get_children(
+        session.buffer(),
+        c.node,
+        0,
+        10,
+        &json_engine::RenderOptions::default(),
+    )
+    .expect("children")[0];
     assert_eq!(d.key.as_deref(), Some("d"));
     assert_eq!(d.kind, NodeKind::Bool);
     assert_eq!(get_value(session.buffer(), d.node).expect("value"), "true");
@@ -58,13 +85,27 @@ fn paginates_with_offset_and_limit() {
     assert_eq!(root.kind, NodeKind::Array);
     assert_eq!(root.child_count, 10);
 
-    let page = get_children(session.buffer(), root.node, 3, 4, None).expect("page");
+    let page = get_children(
+        session.buffer(),
+        root.node,
+        3,
+        4,
+        &json_engine::RenderOptions::default(),
+    )
+    .expect("page");
     assert_eq!(page.len(), 4);
     assert_eq!(page[0].preview, "3");
     assert_eq!(page[3].preview, "6");
 
     // An offset past the end yields an empty page rather than erroring.
-    let empty = get_children(session.buffer(), root.node, 100, 10, None).expect("empty page");
+    let empty = get_children(
+        session.buffer(),
+        root.node,
+        100,
+        10,
+        &json_engine::RenderOptions::default(),
+    )
+    .expect("empty page");
     assert!(empty.is_empty());
 }
 
@@ -80,7 +121,14 @@ fn handles_large_array_lazily() {
     let root = session.root().expect("root");
     assert_eq!(root.child_count, 10_000);
 
-    let page = get_children(session.buffer(), root.node, 0, 5, None).expect("page");
+    let page = get_children(
+        session.buffer(),
+        root.node,
+        0,
+        5,
+        &json_engine::RenderOptions::default(),
+    )
+    .expect("page");
     assert_eq!(page.len(), 5);
     assert_eq!(page[0].preview, "0");
     assert_eq!(page[4].preview, "4");
@@ -95,7 +143,14 @@ fn element_boundaries_respect_string_contents() {
     let root = session.root().expect("root");
     assert_eq!(root.child_count, 3);
 
-    let page = get_children(session.buffer(), root.node, 1, 1, None).expect("page");
+    let page = get_children(
+        session.buffer(),
+        root.node,
+        1,
+        1,
+        &json_engine::RenderOptions::default(),
+    )
+    .expect("page");
     assert_eq!(page.len(), 1);
     assert_eq!(page[0].kind, NodeKind::String);
     assert_eq!(
@@ -113,7 +168,14 @@ fn scans_escaped_quotes_in_strings() {
     let session = FileSession::open(file.path()).expect("open");
     let root = session.root().expect("root");
     assert_eq!(root.child_count, 2);
-    let children = get_children(session.buffer(), root.node, 0, 10, None).expect("children");
+    let children = get_children(
+        session.buffer(),
+        root.node,
+        0,
+        10,
+        &json_engine::RenderOptions::default(),
+    )
+    .expect("children");
     assert_eq!(children[0].kind, NodeKind::String);
     assert_eq!(
         get_value(session.buffer(), children[0].node).expect("value"),
@@ -122,4 +184,27 @@ fn scans_escaped_quotes_in_strings() {
     // The second member is only reachable if the first string ended correctly.
     assert_eq!(children[1].key.as_deref(), Some("next"));
     assert_eq!(children[1].preview, "1");
+}
+
+#[test]
+fn long_scalar_values_are_not_truncated() {
+    // Long values must come back in full — the viewer wraps long text rather
+    // than clipping it; only a high safety ceiling guards against pathological
+    // multi-megabyte blobs. 500 chars is far past the old 80-char cap.
+    let long = "x".repeat(500);
+    let file = temp_json(&format!(r#"{{"big":"{long}"}}"#));
+    let session = FileSession::open(file.path()).expect("open");
+    let root = session.root().expect("root");
+    let big = &get_children(
+        session.buffer(),
+        root.node,
+        0,
+        10,
+        &json_engine::RenderOptions::default(),
+    )
+    .expect("children")[0];
+    assert_eq!(big.kind, NodeKind::String);
+    // The preview is the raw JSON token (quoted), returned in full — no ellipsis.
+    assert_eq!(big.preview, format!(r#""{long}""#));
+    assert!(!big.preview.contains('…'));
 }

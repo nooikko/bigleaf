@@ -15,7 +15,7 @@ const containerPreview = (kind: NodeSummary["kind"], count: number): string => {
 };
 
 export const App = () => {
-  const { nodes, reset, patchRootNode, toggle, loadMore, expandPath } = useFlatTree();
+  const { nodes, reset, patchRootNode, toggle, loadMore, expandPath, refresh } = useFlatTree();
   const rootRef = useRef<NodeSummary | null>(null);
 
   const handleOpened = useCallback(
@@ -50,12 +50,17 @@ export const App = () => {
     handleRootCount,
   );
 
-  // Re-seed the tree from the root so re-fetched children pick up label changes.
-  const resetToRoot = useCallback(() => {
-    if (rootRef.current) {
-      reset(rootRef.current);
+  // After a config change, re-fetch with the new options but keep the user's
+  // open paths + scroll position so they don't lose their place.
+  const refreshAndPreservePlace = useCallback(async () => {
+    if (!rootRef.current) return;
+    const topNodeId = treeRef.current?.getTopNodeId() ?? null;
+    await refresh(rootRef.current);
+    if (topNodeId) {
+      // Wait one frame so the virtualizer has measured the replayed rows.
+      requestAnimationFrame(() => treeRef.current?.scrollToNode(topNodeId, "start"));
     }
-  }, [reset]);
+  }, [refresh]);
 
   const hasContent = nodes.length > 0;
   const indexReady = indexState === "ready" || indexState === "partial";
@@ -141,7 +146,10 @@ export const App = () => {
           />
         )}
       </main>
-      {panelOpen && <SessionPanel onClose={() => setPanelOpen(false)} onApplied={resetToRoot} />}
+      {panelOpen && <SessionPanel
+          onClose={() => setPanelOpen(false)}
+          onApplied={() => void refreshAndPreservePlace()}
+        />}
     </div>
   );
 };

@@ -2,8 +2,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
 use json_engine::{
-    search as engine_search, DerivedSchema, FileSession, NodeRef, NodeSummary, SearchHit,
-    SearchQuery, StructuralIndex,
+    search as engine_search, DerivedSchema, FileSession, NodeRef, NodeSummary, RenderOptions,
+    SearchHit, SearchQuery, StructuralIndex,
 };
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
@@ -99,7 +99,8 @@ fn spawn_index_build(app: AppHandle, session: Arc<FileSession>, channel: Channel
 }
 
 /// Returns a page of the immediate children of `node`. Object children are
-/// labeled with the configured primary-display-key's value when set.
+/// labeled with the configured primary-display-key, with hidden fields dropped
+/// and previews built from the configured preview fields when set.
 #[tauri::command]
 pub async fn get_children(
     node: NodeRef,
@@ -107,22 +108,27 @@ pub async fn get_children(
     limit: usize,
     state: State<'_, AppState>,
 ) -> Result<Vec<NodeSummary>, String> {
-    let display_key = state
-        .config
-        .read()
-        .map_err(|_| lock_poisoned())?
-        .as_ref()
-        .and_then(|config| config.primary_display_key.clone());
+    // Snapshot config so we don't hold the lock across the engine call. Cloning
+    // the small Vec<String> sets is cheaper than a long-lived read guard.
+    let (display_key, hidden_fields, preview_fields) = {
+        let guard = state.config.read().map_err(|_| lock_poisoned())?;
+        guard.as_ref().map_or((None, Vec::new(), Vec::new()), |c| {
+            (
+                c.primary_display_key.clone(),
+                c.hidden_fields.clone(),
+                c.preview_fields.clone(),
+            )
+        })
+    };
     let guard = state.session.read().map_err(|_| lock_poisoned())?;
     let session = guard.as_ref().ok_or_else(|| "no file open".to_string())?;
-    json_engine::get_children(
-        session.buffer(),
-        node,
-        offset,
-        limit,
-        display_key.as_deref(),
-    )
-    .map_err(|e| e.to_string())
+    let options = RenderOptions {
+        display_key: display_key.as_deref(),
+        hidden_fields: &hidden_fields,
+        preview_fields: &preview_fields,
+    };
+    json_engine::get_children(session.buffer(), node, offset, limit, &options)
+        .map_err(|e| e.to_string())
 }
 
 /// Returns the raw JSON text of `node` (used to show scalar/leaf values).
@@ -199,6 +205,37 @@ pub async fn set_primary_display_key(
     key: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
+    mutate_config(&app, &state, |config| config.primary_display_key = key)
+}
+
+/// Sets and persists the list of object keys to hide everywhere.
+#[tauri::command]
+pub async fn set_hidden_fields(
+    app: AppHandle,
+    fields: Vec<String>,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    mutate_config(&app, &state, |config| config.hidden_fields = fields)
+}
+
+/// Sets and persists the ordered list of object keys to inline in container
+/// previews (empty falls back to the auto first-few-children preview).
+#[tauri::command]
+pub async fn set_preview_fields(
+    app: AppHandle,
+    fields: Vec<String>,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    mutate_config(&app, &state, |config| config.preview_fields = fields)
+}
+
+/// Loads, mutates, and persists the open file's config, then stores the
+/// stamped result back on shared state. Errors when no file is open.
+fn mutate_config<F: FnOnce(&mut FileConfig)>(
+    app: &AppHandle,
+    state: &State<'_, AppState>,
+    mutate: F,
+) -> Result<(), String> {
     let path = state
         .path
         .read()
@@ -211,8 +248,8 @@ pub async fn set_primary_display_key(
         .map_err(|_| lock_poisoned())?
         .clone()
         .unwrap_or_default();
-    config.primary_display_key = key;
-    let stamped = config::save(&app, &path, config)?;
+    mutate(&mut config);
+    let stamped = config::save(app, &path, config)?;
     *state.config.write().map_err(|_| lock_poisoned())? = Some(stamped);
     Ok(())
 }

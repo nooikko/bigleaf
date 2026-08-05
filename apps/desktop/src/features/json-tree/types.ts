@@ -90,4 +90,8 @@ export interface FileSchema {
 /** Mirrors the relevant part of the persisted `FileConfig`. */
 export interface SessionConfig {
   primaryDisplayKey: string | null;
+  /** Object keys to hide entirely when listing children of any object. */
+  hiddenFields: string[];
+  /** Object keys to inline in container previews (in the given order). */
+  previewFields: string[];
 }

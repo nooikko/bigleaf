@@ -1,27 +1,39 @@
 import { useCallback, useState } from "react";
 import type { FileSchema } from "@/features/json-tree/types";
 import { logger } from "@/lib/logger";
-import { deriveSchema, getSession, setPrimaryDisplayKey } from "@/lib/tauri-ipc";
+import {
+  deriveSchema,
+  getSession,
+  setHiddenFields as ipcSetHiddenFields,
+  setPreviewFields as ipcSetPreviewFields,
+  setPrimaryDisplayKey,
+} from "@/lib/tauri-ipc";
 
 const SCHEMA_SAMPLE_LIMIT = 1000;
 
 export interface UseSessionResult {
   schema: FileSchema | null;
   primaryKey: string | null;
+  hiddenFields: string[];
+  previewFields: string[];
   isLoading: boolean;
   error: string | null;
   load: () => Promise<void>;
   setPrimaryKey: (key: string | null) => Promise<void>;
+  setHiddenFields: (fields: string[]) => Promise<void>;
+  setPreviewFields: (fields: string[]) => Promise<void>;
 }
 
 /**
- * Loads the derived schema + persisted config for the open file, and persists
- * primary-display-key changes. `onApplied` re-initializes the tree so records
- * pick up (or drop) their labels.
+ * Loads the derived schema + persisted config for the open file and persists
+ * config edits. `onApplied` re-seeds the tree so previews and visibility pick
+ * up the new settings.
  */
 export const useSession = (onApplied: () => void): UseSessionResult => {
   const [schema, setSchema] = useState<FileSchema | null>(null);
   const [primaryKey, setPrimaryKeyState] = useState<string | null>(null);
+  const [hiddenFields, setHiddenFieldsState] = useState<string[]>([]);
+  const [previewFields, setPreviewFieldsState] = useState<string[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -35,6 +47,8 @@ export const useSession = (onApplied: () => void): UseSessionResult => {
       ]);
       setSchema(derived);
       setPrimaryKeyState(session.primaryDisplayKey);
+      setHiddenFieldsState(session.hiddenFields ?? []);
+      setPreviewFieldsState(session.previewFields ?? []);
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause);
       logger.error({ err: message }, "load session failed");
@@ -59,5 +73,46 @@ export const useSession = (onApplied: () => void): UseSessionResult => {
     [onApplied],
   );
 
-  return { schema, primaryKey, isLoading, error, load, setPrimaryKey };
+  const setHiddenFields = useCallback(
+    async (fields: string[]) => {
+      try {
+        await ipcSetHiddenFields(fields);
+        setHiddenFieldsState(fields);
+        onApplied();
+      } catch (cause) {
+        const message = cause instanceof Error ? cause.message : String(cause);
+        logger.error({ err: message }, "set hidden fields failed");
+        setError(message);
+      }
+    },
+    [onApplied],
+  );
+
+  const setPreviewFields = useCallback(
+    async (fields: string[]) => {
+      try {
+        await ipcSetPreviewFields(fields);
+        setPreviewFieldsState(fields);
+        onApplied();
+      } catch (cause) {
+        const message = cause instanceof Error ? cause.message : String(cause);
+        logger.error({ err: message }, "set preview fields failed");
+        setError(message);
+      }
+    },
+    [onApplied],
+  );
+
+  return {
+    schema,
+    primaryKey,
+    hiddenFields,
+    previewFields,
+    isLoading,
+    error,
+    load,
+    setPrimaryKey,
+    setHiddenFields,
+    setPreviewFields,
+  };
 };

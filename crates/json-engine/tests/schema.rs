@@ -1,6 +1,6 @@
 use std::io::Write;
 
-use json_engine::{derive_schema, get_children, FileSession, NodeKind};
+use json_engine::{derive_schema, get_children, FileSession, NodeKind, RenderOptions};
 use tempfile::NamedTempFile;
 
 fn temp_json(content: &str) -> NamedTempFile {
@@ -54,8 +54,17 @@ fn display_key_labels_object_records() {
     let file = temp_json(r#"[{"name":"Alice","age":30},{"name":"Bob"}]"#);
     let session = FileSession::open(file.path()).expect("open");
     let root = session.root().expect("root");
-    let children =
-        get_children(session.buffer(), root.node, 0, 10, Some("name")).expect("children");
+    let children = get_children(
+        session.buffer(),
+        root.node,
+        0,
+        10,
+        &RenderOptions {
+            display_key: Some("name"),
+            ..RenderOptions::default()
+        },
+    )
+    .expect("children");
     assert_eq!(children.len(), 2);
     assert_eq!(children[0].kind, NodeKind::Object);
     assert_eq!(children[0].label.as_deref(), Some("Alice"));
@@ -67,8 +76,17 @@ fn missing_display_key_leaves_label_none() {
     let file = temp_json(r#"[{"name":"Alice"},{"id":7}]"#);
     let session = FileSession::open(file.path()).expect("open");
     let root = session.root().expect("root");
-    let children =
-        get_children(session.buffer(), root.node, 0, 10, Some("name")).expect("children");
+    let children = get_children(
+        session.buffer(),
+        root.node,
+        0,
+        10,
+        &RenderOptions {
+            display_key: Some("name"),
+            ..RenderOptions::default()
+        },
+    )
+    .expect("children");
     assert_eq!(children[0].label.as_deref(), Some("Alice"));
     assert_eq!(children[1].label, None);
 }

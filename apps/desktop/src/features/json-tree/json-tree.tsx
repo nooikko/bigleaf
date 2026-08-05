@@ -5,8 +5,11 @@ import { TreeRow } from "./tree-row";
 import type { HitInfo, TreeNode } from "./types";
 
 export interface JsonTreeHandle {
-  /** Scrolls the row for the node with the given id into view (centered). */
-  scrollToNode: (nodeId: string) => void;
+  /** Scrolls the row for the node with the given id into view. */
+  scrollToNode: (nodeId: string, align?: "center" | "start") => void;
+  /** The id of the node currently at the top of the visible viewport, or null
+   * if the tree has nothing rendered. Used to restore scroll across refreshes. */
+  getTopNodeId: () => string | null;
 }
 
 interface JsonTreeProps {
@@ -80,11 +83,17 @@ export const JsonTree = ({ nodes, onToggle, onLoadMore, hitMap, ref }: JsonTreeP
   useImperativeHandle(
     ref,
     () => ({
-      scrollToNode: (nodeId: string) => {
+      scrollToNode: (nodeId: string, align: "center" | "start" = "center") => {
         const index = rows.findIndex((row) => row.kind === "node" && row.node.id === nodeId);
         if (index >= 0) {
-          virtualizer.scrollToIndex(index, { align: "center" });
+          virtualizer.scrollToIndex(index, { align });
         }
+      },
+      getTopNodeId: () => {
+        const [first] = virtualizer.getVirtualItems();
+        if (!first) return null;
+        const row = rows[first.index];
+        return row?.kind === "node" ? row.node.id : null;
       },
     }),
     [rows, virtualizer],

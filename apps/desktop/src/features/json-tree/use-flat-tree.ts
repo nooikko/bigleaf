@@ -46,6 +46,11 @@ export interface UseFlatTreeResult {
   /** Expands every ancestor in `path` (root → target), paging as needed, and
    * returns the target's flat index (or -1 if it can't be revealed). */
   expandPath: (path: NodeRef[]) => Promise<number>;
+  /** Re-seeds from `root` and replays the current expansion topology, so
+   * config changes (hidden / preview / display-key) refresh previews without
+   * collapsing the user's open paths. Subtrees that no longer exist (e.g. now
+   * hidden) silently drop. */
+  refresh: (root: NodeSummary) => Promise<void>;
 }
 
 /**
@@ -245,5 +250,37 @@ export const useFlatTree = (): UseFlatTreeResult => {
     [collapse, expand],
   );
 
-  return { nodes, reset, patchRootNode, toggle, loadMore, expandPath };
+  const refresh = useCallback(
+    async (root: NodeSummary) => {
+      // Snapshot expansion: for each currently-expanded node, build its
+      // [root → … → node] ref chain by walking the flat array backward looking
+      // for the next-shallower depth (the flat tree is in pre-order).
+      const current = nodesRef.current;
+      const chains: NodeRef[][] = [];
+      for (let i = 0; i < current.length; i += 1) {
+        const target = current[i];
+        if (!target?.isExpanded) continue;
+        const chain: NodeRef[] = [target.ref];
+        let neededDepth = target.depth - 1;
+        for (let j = i - 1; j >= 0 && neededDepth >= 0; j -= 1) {
+          const candidate = current[j];
+          if (candidate && candidate.depth === neededDepth) {
+            chain.unshift(candidate.ref);
+            neededDepth -= 1;
+          }
+        }
+        chains.push(chain);
+      }
+      commit([toTreeNode(root, 0)]);
+      // Replay shortest chains first so each ancestor is in place before its
+      // descendants try to expand under it.
+      chains.sort((a, b) => a.length - b.length);
+      for (const chain of chains) {
+        await expandPath(chain);
+      }
+    },
+    [commit, expandPath],
+  );
+
+  return { nodes, reset, patchRootNode, toggle, loadMore, expandPath, refresh };
 };

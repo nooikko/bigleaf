@@ -13,6 +13,13 @@ use tauri::{AppHandle, Manager};
 #[serde(rename_all = "camelCase")]
 pub struct FileConfig {
     pub primary_display_key: Option<String>,
+    /// Object keys to hide entirely when listing children of any object.
+    #[serde(default)]
+    pub hidden_fields: Vec<String>,
+    /// Object keys to inline in container previews (in the given order).
+    /// Empty falls back to the auto first-few-children preview.
+    #[serde(default)]
+    pub preview_fields: Vec<String>,
     #[serde(default)]
     pub file_size: u64,
     #[serde(default)]
