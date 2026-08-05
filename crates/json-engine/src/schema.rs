@@ -11,7 +11,7 @@ use serde::Serialize;
 use crate::error::Result;
 use crate::index::NodeKind;
 use crate::materialize::decode_key;
-use crate::scan::{kind_of, scan_value, skip_ws, ChildScanner};
+use crate::scan::{kind_of, skip_ws, ChildScanner};
 
 /// How often a key occurs across the sampled records.
 #[derive(Debug, Clone, Serialize)]
@@ -39,22 +39,31 @@ pub fn derive_schema(buffer: &[u8], sample_limit: usize) -> Result<DerivedSchema
     if start >= buffer.len() {
         return Ok(DerivedSchema::default());
     }
-    let end = scan_value(buffer, start)?;
-    let root = &buffer[start..end];
-    if kind_of(root) != NodeKind::Array {
+    if buffer[start] != b'[' {
         return Ok(DerivedSchema::default());
     }
+    // The root's extent is the document's, minus surrounding whitespace. Finding
+    // it with `scan_value` meant a full pass over the file before sampling could
+    // even begin — O(file) work to answer a question about the first few
+    // records. A document holds exactly one value (enforced at index time), so
+    // trimming from the end is equivalent and touches only the trailing bytes.
+    let mut end = buffer.len();
+    while end > start && buffer[end - 1].is_ascii_whitespace() {
+        end -= 1;
+    }
+    let root = &buffer[start..end];
 
     let mut counts: HashMap<String, u64> = HashMap::new();
     let mut total_records = 0u64;
-    let mut examined = 0usize;
 
     let mut scanner = ChildScanner::new(root, NodeKind::Array)?;
     while let Some(child) = scanner.next_child()? {
-        if examined >= sample_limit {
+        // The limit counts *records*, not elements. Counting every element
+        // toward it let a run of leading scalars consume the whole budget and
+        // yield a schema derived from almost nothing.
+        if total_records as usize >= sample_limit {
             break;
         }
-        examined += 1;
 
         let element = &root[child.start..child.end];
         if kind_of(element) != NodeKind::Object {

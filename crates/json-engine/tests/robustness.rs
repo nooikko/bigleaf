@@ -13,14 +13,16 @@ fn query(pattern: &str, scope: SearchScope) -> SearchQuery {
 }
 
 #[test]
-fn offset_space_limit_is_enforced_by_a_single_conversion() {
-    // Every byte position entering the index goes through one narrowing step,
-    // so no path can quietly truncate an address into one that points at the
-    // wrong bytes. Exercised directly here because a >4 GiB fixture is not
-    // practical to build in a test.
-    assert_eq!(u32::try_from(0usize).ok(), Some(0));
-    assert_eq!(u32::try_from(u32::MAX as usize).ok(), Some(u32::MAX));
-    assert_eq!(u32::try_from(u32::MAX as usize + 1).ok(), None);
+fn a_mismatched_index_and_buffer_do_not_panic() {
+    // The state the open-race used to produce: an index built over one file,
+    // handed a different (smaller) file's buffer. This panicked, taking the
+    // command thread with it. It must now degrade to missing results.
+    let big = br#"[{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"}]"#;
+    let small = br#"[1]"#;
+    let index = StructuralIndex::build(big, |_, _| {}).expect("build");
+
+    let hits = search(small, &index, &query("v", SearchScope::Both)).expect("search must not fail");
+    assert!(hits.is_empty(), "out-of-range nodes should be skipped");
 }
 
 #[test]
@@ -59,19 +61,6 @@ fn every_hit_carries_a_highlight() {
 }
 
 #[test]
-fn a_mismatched_index_and_buffer_do_not_panic() {
-    // The state the open-race used to produce: an index built over one file,
-    // handed a different (smaller) file's buffer. This panicked, taking the
-    // command thread with it. It must now degrade to missing results.
-    let big = br#"[{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"}]"#;
-    let small = br#"[1]"#;
-    let index = StructuralIndex::build(big, |_, _| {}).expect("build");
-
-    let hits = search(small, &index, &query("v", SearchScope::Both)).expect("search must not fail");
-    assert!(hits.is_empty(), "out-of-range nodes should be skipped");
-}
-
-#[test]
 fn get_value_refuses_an_oversized_node() {
     // Bounded so one call cannot pull the whole document into a String and
     // across IPC. It errors rather than truncating: a silently shortened value
@@ -107,4 +96,45 @@ fn get_value_refuses_an_oversized_node() {
         get_value(small, outside),
         Err(EngineError::InvalidNode)
     ));
+}
+
+#[test]
+fn schema_sample_limit_counts_records_not_elements() {
+    // A run of leading scalars used to consume the sampling budget, leaving the
+    // schema derived from almost nothing.
+    let buf = br#"[1,2,3,{"a":1},{"a":2,"b":3}]"#;
+    let schema = derive_schema(buf, 2).expect("schema");
+    assert_eq!(schema.total_records, 2, "both objects should be sampled");
+    assert_eq!(
+        schema.keys.iter().find(|k| k.key == "a").map(|k| k.count),
+        Some(2)
+    );
+}
+
+#[test]
+fn schema_handles_trailing_whitespace_and_non_array_roots() {
+    assert_eq!(
+        derive_schema(b"  [{\"a\":1}]  \n", 10)
+            .expect("schema")
+            .total_records,
+        1
+    );
+    assert_eq!(
+        derive_schema(br#"{"a":1}"#, 10)
+            .expect("schema")
+            .total_records,
+        0
+    );
+    assert_eq!(derive_schema(b"   ", 10).expect("schema").total_records, 0);
+}
+
+#[test]
+fn offset_space_limit_is_enforced_by_a_single_conversion() {
+    // Every byte position entering the index goes through one narrowing step,
+    // so no path can quietly truncate an address into one that points at the
+    // wrong bytes. Exercised directly here because a >4 GiB fixture is not
+    // practical to build in a test.
+    assert_eq!(u32::try_from(0usize).ok(), Some(0));
+    assert_eq!(u32::try_from(u32::MAX as usize).ok(), Some(u32::MAX));
+    assert_eq!(u32::try_from(u32::MAX as usize + 1).ok(), None);
 }
