@@ -93,14 +93,18 @@ pub fn search(
         if want_keys {
             if let Some(span) = index.key_span(i) {
                 let raw = slice(buffer, span);
+                // `key_span` covers the *quoted* key. Matching the raw span
+                // would let a pattern containing a quote match the delimiter
+                // rather than the key's text — a hit with nothing to highlight.
+                let unquoted = unquote(raw);
                 // Fast path: most JSON keys have no escape sequences, so the
-                // raw bytes equal the decoded bytes and we can test the matcher
-                // directly — saving a per-node `String` allocation for the vast
-                // majority of nodes that don't match. Only allocate the decoded
-                // string when we need it for UTF-16 span computation, or when
-                // the key contains an escape (where raw and decoded differ).
-                if memchr::memchr(b'\\', raw).is_none() {
-                    if matcher.is_match(raw) {
+                // unquoted bytes equal the decoded bytes and we can test the
+                // matcher directly — saving a per-node `String` allocation for
+                // the vast majority of nodes that don't match. Only allocate the
+                // decoded string when we need it for UTF-16 span computation, or
+                // when the key contains an escape (where the two differ).
+                if memchr::memchr(b'\\', unquoted).is_none() {
+                    if matcher.is_match(unquoted) {
                         if let Ok(decoded) = decode_key(raw) {
                             matched = true;
                             key_spans = matcher.spans_utf16(&decoded);
@@ -146,6 +150,13 @@ fn is_scalar(kind: NodeKind) -> bool {
 
 fn slice(buffer: &[u8], node: NodeRef) -> &[u8] {
     &buffer[node.offset as usize..(node.offset + node.len) as usize]
+}
+
+/// Strips the surrounding quotes from a raw key span.
+fn unquote(raw: &[u8]) -> &[u8] {
+    raw.strip_prefix(b"\"")
+        .and_then(|rest| rest.strip_suffix(b"\""))
+        .unwrap_or(raw)
 }
 
 /// A compiled query. Plain text — both case modes — uses a SIMD substring

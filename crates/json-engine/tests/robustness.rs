@@ -1,5 +1,17 @@
 //! Failure modes the engine must degrade through rather than crash on.
 
+use json_engine::*;
+
+fn query(pattern: &str, scope: SearchScope) -> SearchQuery {
+    SearchQuery {
+        pattern: pattern.into(),
+        scope,
+        mode: SearchMode::Plain,
+        case_sensitive: true,
+        max_results: 100,
+    }
+}
+
 #[test]
 fn offset_space_limit_is_enforced_by_a_single_conversion() {
     // Every byte position entering the index goes through one narrowing step,
@@ -9,4 +21,39 @@ fn offset_space_limit_is_enforced_by_a_single_conversion() {
     assert_eq!(u32::try_from(0usize).ok(), Some(0));
     assert_eq!(u32::try_from(u32::MAX as usize).ok(), Some(u32::MAX));
     assert_eq!(u32::try_from(u32::MAX as usize + 1).ok(), None);
+}
+
+#[test]
+fn key_search_does_not_match_the_quote_delimiters() {
+    // `key_span` covers the quoted key. Matching those raw bytes let a pattern
+    // containing a quote match the delimiter, yielding a hit that highlighted
+    // nothing at all.
+    let buf = br#"{"name":"x"}"#;
+    let index = StructuralIndex::build(buf, |_, _| {}).expect("build");
+
+    let hits = search(buf, &index, &query("\"name", SearchScope::Keys)).expect("search");
+    assert!(
+        hits.is_empty(),
+        "a quote-prefixed pattern must not match the key"
+    );
+
+    // The key itself still matches, and still highlights.
+    let hits = search(buf, &index, &query("name", SearchScope::Keys)).expect("search");
+    assert_eq!(hits.len(), 1);
+    assert!(!hits[0].key_spans.is_empty());
+}
+
+#[test]
+fn every_hit_carries_a_highlight() {
+    // A hit whose spans are empty is a result the UI cannot point at. Whatever
+    // matched must be locatable in the string the user is shown.
+    let buf = br#"[{"alpha":"beta"},{"gamma":"alpha"}]"#;
+    let index = StructuralIndex::build(buf, |_, _| {}).expect("build");
+    for hit in search(buf, &index, &query("alpha", SearchScope::Both)).expect("search") {
+        assert!(
+            !hit.key_spans.is_empty() || !hit.preview_spans.is_empty(),
+            "hit at {:?} has nothing to highlight",
+            hit.node
+        );
+    }
 }
