@@ -1,3 +1,5 @@
+import { ROW_HEIGHT } from "./tree-row";
+
 interface LoadMoreRowProps {
   parentId: string;
   depth: number;
@@ -21,13 +23,18 @@ export const LoadMoreRow = ({
     type="button"
     onClick={() => onLoadMore(parentId)}
     disabled={isLoading}
-    className="flex h-6 w-full items-center px-2 text-left font-mono text-xs text-muted-foreground italic hover:bg-accent"
-    style={{ paddingLeft: `${depth * INDENT_PX + 8}px` }}
+    className="flex w-full items-center px-2 text-left font-mono text-[11px] text-muted-foreground italic transition-colors hover:bg-accent hover:text-foreground/80"
+    style={{
+      paddingLeft: `${depth * INDENT_PX + 8}px`,
+      height: `${ROW_HEIGHT}px`,
+    }}
   >
-    {isLoading
-      ? "Loading…"
-      : remaining === null
-        ? "Load more…"
-        : `Load ${remaining.toLocaleString()} more…`}
+    <span className="border-muted-foreground/30 border-b border-dashed pb-px">
+      {isLoading
+        ? "loading…"
+        : remaining === null
+          ? "load more…"
+          : `load ${remaining.toLocaleString()} more…`}
+    </span>
   </button>
 );

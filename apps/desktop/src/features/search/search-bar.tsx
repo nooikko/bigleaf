@@ -1,19 +1,23 @@
-import { Button, Input } from "@nok/ui/components";
 import { cn } from "@nok/ui/lib/utils";
-import { ChevronDown, ChevronUp } from "lucide-react";
-import type { KeyboardEvent } from "react";
+import { ChevronDown, ChevronUp, Search } from "lucide-react";
+import { type KeyboardEvent, type Ref, useImperativeHandle, useRef } from "react";
 import type { SearchScope } from "@/features/json-tree/types";
 import type { UseSearchResult } from "./use-search";
+
+export interface SearchBarHandle {
+  focus: () => void;
+}
 
 interface SearchBarProps {
   search: UseSearchResult;
   disabled: boolean;
+  ref?: Ref<SearchBarHandle>;
 }
 
 const combineScope = (keys: boolean, values: boolean): SearchScope =>
   keys && values ? "both" : keys ? "keys" : "values";
 
-interface ToggleButtonProps {
+interface ChipProps {
   active: boolean;
   disabled: boolean;
   label: string;
@@ -21,23 +25,61 @@ interface ToggleButtonProps {
   onClick: () => void;
 }
 
-const ToggleButton = ({ active, disabled, label, title, onClick }: ToggleButtonProps) => (
-  <Button
+const Chip = ({ active, disabled, label, title, onClick }: ChipProps) => (
+  <button
     type="button"
-    size="icon"
-    variant="ghost"
-    disabled={disabled}
     onClick={onClick}
+    disabled={disabled}
     title={title}
-    className={cn("size-7 font-mono text-[10px]", active && "bg-accent text-accent-foreground")}
+    className={cn(
+      "h-5 rounded px-1.5 font-mono text-[10px] tracking-wider transition-colors",
+      "disabled:cursor-not-allowed disabled:opacity-40",
+      active
+        ? "bg-primary/15 text-primary"
+        : "text-muted-foreground/70 hover:bg-accent hover:text-foreground",
+    )}
   >
     {label}
-  </Button>
+  </button>
 );
 
-/** Header search controls: query input, scope/regex/case toggles, match nav. */
-export const SearchBar = ({ search, disabled }: SearchBarProps) => {
+interface NavButtonProps {
+  disabled: boolean;
+  onClick: () => void;
+  title: string;
+  children: React.ReactNode;
+}
+
+const NavButton = ({ disabled, onClick, title, children }: NavButtonProps) => (
+  <button
+    type="button"
+    onClick={onClick}
+    disabled={disabled}
+    title={title}
+    className={cn(
+      "flex h-5 w-5 items-center justify-center rounded transition-colors",
+      "disabled:cursor-not-allowed disabled:opacity-40",
+      "text-muted-foreground hover:bg-accent hover:text-foreground",
+    )}
+  >
+    {children}
+  </button>
+);
+
+/** Header search pill: one bordered container holding the input, mode chips,
+ * match counter, and prev/next nav. Cmd+F focuses the input via `ref.focus()`. */
+export const SearchBar = ({ search, disabled, ref }: SearchBarProps) => {
   const { query, scope, isRegex, caseSensitive, hits, currentIndex, error, truncated } = search;
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      focus: () => inputRef.current?.focus(),
+    }),
+    [],
+  );
+
   const keysOn = scope !== "values";
   const valuesOn = scope !== "keys";
   const hasHits = hits.length > 0;
@@ -45,8 +87,8 @@ export const SearchBar = ({ search, disabled }: SearchBarProps) => {
     query.length === 0
       ? ""
       : hasHits
-        ? `${currentIndex + 1} / ${hits.length}${truncated ? "+" : ""}`
-        : "0 / 0";
+        ? `${currentIndex + 1}/${hits.length}${truncated ? "+" : ""}`
+        : "0/0";
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "Enter") {
@@ -58,6 +100,7 @@ export const SearchBar = ({ search, disabled }: SearchBarProps) => {
       }
     } else if (event.key === "Escape") {
       search.clear();
+      inputRef.current?.blur();
     }
   };
 
@@ -75,70 +118,77 @@ export const SearchBar = ({ search, disabled }: SearchBarProps) => {
   };
 
   return (
-    <div className="flex items-center gap-1">
-      <Input
+    <div
+      data-tauri-drag-region={false}
+      className={cn(
+        "flex h-7 items-center gap-1.5 rounded-full border bg-card pr-1.5 pl-3",
+        "transition-shadow focus-within:ring-1 focus-within:ring-ring",
+        disabled && "opacity-60",
+      )}
+    >
+      <Search className="size-3 shrink-0 text-muted-foreground/70" />
+      <input
+        ref={inputRef}
+        type="text"
         value={query}
         onChange={(event) => search.setQuery(event.target.value)}
         onKeyDown={onKeyDown}
         disabled={disabled}
-        placeholder={disabled ? "Indexing…" : "Search…"}
+        placeholder={disabled ? "indexing…" : "search"}
         spellCheck={false}
-        className="h-7 w-48 font-mono text-xs lg:w-64"
+        className={cn(
+          "h-full w-40 min-w-0 flex-1 bg-transparent font-mono text-xs outline-none lg:w-52",
+          "placeholder:text-muted-foreground/60",
+        )}
       />
-      <ToggleButton
-        active={keysOn}
-        disabled={disabled}
-        label="Key"
-        title="Match keys"
-        onClick={toggleKeys}
-      />
-      <ToggleButton
-        active={valuesOn}
-        disabled={disabled}
-        label="Val"
-        title="Match values"
-        onClick={toggleValues}
-      />
-      <ToggleButton
-        active={caseSensitive}
-        disabled={disabled}
-        label="Aa"
-        title="Case sensitive"
-        onClick={() => search.setCaseSensitive(!caseSensitive)}
-      />
-      <ToggleButton
-        active={isRegex}
-        disabled={disabled}
-        label=".*"
-        title="Regular expression"
-        onClick={() => search.setIsRegex(!isRegex)}
-      />
+      <span className="h-4 w-px shrink-0 bg-border/70" />
+      <div className="flex shrink-0 items-center gap-0.5">
+        <Chip
+          active={keysOn}
+          disabled={disabled}
+          label="Key"
+          title="Match keys"
+          onClick={toggleKeys}
+        />
+        <Chip
+          active={valuesOn}
+          disabled={disabled}
+          label="Val"
+          title="Match values"
+          onClick={toggleValues}
+        />
+        <Chip
+          active={caseSensitive}
+          disabled={disabled}
+          label="Aa"
+          title="Case sensitive"
+          onClick={() => search.setCaseSensitive(!caseSensitive)}
+        />
+        <Chip
+          active={isRegex}
+          disabled={disabled}
+          label=".*"
+          title="Regular expression"
+          onClick={() => search.setIsRegex(!isRegex)}
+        />
+      </div>
+      <span className="h-4 w-px shrink-0 bg-border/70" />
       <span
-        className="min-w-14 text-right font-mono text-xs text-muted-foreground"
+        className="min-w-10 shrink-0 text-right font-mono text-[10px] text-muted-foreground tabular-nums"
         title={error ?? undefined}
       >
-        {error ? "error" : counter}
+        {error ? "err" : counter}
       </span>
-      <Button
-        size="icon"
-        variant="ghost"
-        className="size-7"
+      <NavButton
         disabled={disabled || !hasHits}
         onClick={search.goPrev}
         title="Previous match (Shift+Enter)"
       >
-        <ChevronUp />
-      </Button>
-      <Button
-        size="icon"
-        variant="ghost"
-        className="size-7"
-        disabled={disabled || !hasHits}
-        onClick={search.goNext}
-        title="Next match (Enter)"
-      >
-        <ChevronDown />
-      </Button>
+        <ChevronUp className="size-3" />
+      </NavButton>
+      <NavButton disabled={disabled || !hasHits} onClick={search.goNext} title="Next match (Enter)">
+        <ChevronDown className="size-3" />
+      </NavButton>
     </div>
   );
 };

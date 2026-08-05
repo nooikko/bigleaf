@@ -33,8 +33,10 @@ export const HighlightedText = ({ text, spans, isCurrent }: HighlightedTextProps
         <mark
           key={`${span.start}-${span.end}`}
           className={cn(
-            "rounded-sm",
-            isCurrent ? "bg-amber-400 text-black" : "bg-amber-200/70 text-inherit",
+            "rounded-sm px-[1px]",
+            isCurrent
+              ? "bg-accent-amber-strong text-background"
+              : "bg-accent-amber/60 text-foreground",
           )}
         >
           {text.slice(start, end)}

@@ -21,6 +21,7 @@ export interface UseSearchResult {
   setCaseSensitive: (value: boolean) => void;
   goNext: () => void;
   goPrev: () => void;
+  setCurrentIndex: (value: number) => void;
   clear: () => void;
 }
 
@@ -94,6 +95,15 @@ export const useSearch = (enabled: boolean): UseSearchResult => {
 
   const clear = useCallback(() => setQuery(""), []);
 
+  const setCurrent = useCallback(
+    (value: number) => {
+      if (hits.length === 0) return;
+      const clamped = Math.max(0, Math.min(hits.length - 1, value));
+      setCurrentIndex(clamped);
+    },
+    [hits.length],
+  );
+
   return {
     query,
     scope,
@@ -110,6 +120,7 @@ export const useSearch = (enabled: boolean): UseSearchResult => {
     setCaseSensitive,
     goNext,
     goPrev,
+    setCurrentIndex: setCurrent,
     clear,
   };
 };
