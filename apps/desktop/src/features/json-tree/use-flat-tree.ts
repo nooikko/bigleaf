@@ -276,10 +276,21 @@ export const useFlatTree = (): UseFlatTreeResult => {
       // descendants try to expand under it.
       chains.sort((a, b) => a.length - b.length);
       for (const chain of chains) {
+        // `expandPath` opens everything *up to* its last entry, because for
+        // search reveal that entry is the match being scrolled to, not a node
+        // to open. Here the last entry is itself a node the user had expanded,
+        // so it has to be opened too — otherwise every chain loses its deepest
+        // level, and a root-only expansion is lost entirely.
         await expandPath(chain);
+        const deepest = chain[chain.length - 1];
+        if (!deepest) continue;
+        const node = nodesRef.current.find((entry) => entry.id === String(deepest.offset));
+        if (node && !node.isExpanded && isExpandable(node)) {
+          await expand(node);
+        }
       }
     },
-    [commit, expandPath],
+    [commit, expand, expandPath],
   );
 
   return { nodes, reset, patchRootNode, toggle, loadMore, expandPath, refresh };
