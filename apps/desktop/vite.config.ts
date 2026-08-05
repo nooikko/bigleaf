@@ -24,4 +24,9 @@ export default defineConfig({
     target: "safari13",
     emptyOutDir: true,
   },
+  test: {
+    environment: "jsdom",
+    include: ["src/**/*.test.{ts,tsx}"],
+    restoreMocks: true,
+  },
 });
