@@ -89,3 +89,22 @@ fn reports_progress_at_least_once() {
     StructuralIndex::build(br#"{"a":1}"#, |_, _| calls += 1).expect("build");
     assert!(calls >= 1);
 }
+
+#[test]
+fn container_ranges_cover_full_extent() {
+    // The single-pass build back-patches each container's length when its
+    // closing bracket is reached. Verify every node's recorded byte range slices
+    // back to its exact text, including nested containers — get_children and
+    // jump-to-match reveal both re-slice the mapping by these ranges.
+    let buf = br#"{"a":{"b":[1,2]},"c":3}"#;
+    let index = StructuralIndex::build(buf, |_, _| {}).expect("build");
+
+    // Pre-order: 0=root obj, 1=a's obj, 2=b's array, 3=`1`, 4=`2`, 5=`3`.
+    assert_eq!(index.node_count(), 6);
+    assert_eq!(slice(buf, index.node_ref(0)), &buf[..]);
+    assert_eq!(slice(buf, index.node_ref(1)), br#"{"b":[1,2]}"#);
+    assert_eq!(slice(buf, index.node_ref(2)), b"[1,2]");
+    assert_eq!(index.kind_at(2), NodeKind::Array);
+    assert_eq!(slice(buf, index.node_ref(3)), b"1");
+    assert_eq!(slice(buf, index.node_ref(5)), b"3");
+}

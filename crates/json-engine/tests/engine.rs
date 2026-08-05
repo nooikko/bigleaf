@@ -103,3 +103,23 @@ fn element_boundaries_respect_string_contents() {
         r#""c]d""#
     );
 }
+
+#[test]
+fn scans_escaped_quotes_in_strings() {
+    // The value contains an escaped quote and escaped backslashes; the memchr2
+    // scan must skip the byte after each backslash so an escaped quote isn't
+    // mistaken for the closing quote (which would corrupt every later boundary).
+    let file = temp_json(r#"{"k":"a\"b\\c","next":1}"#);
+    let session = FileSession::open(file.path()).expect("open");
+    let root = session.root().expect("root");
+    assert_eq!(root.child_count, 2);
+    let children = get_children(session.buffer(), root.node, 0, 10, None).expect("children");
+    assert_eq!(children[0].kind, NodeKind::String);
+    assert_eq!(
+        get_value(session.buffer(), children[0].node).expect("value"),
+        r#""a\"b\\c""#
+    );
+    // The second member is only reachable if the first string ended correctly.
+    assert_eq!(children[1].key.as_deref(), Some("next"));
+    assert_eq!(children[1].preview, "1");
+}

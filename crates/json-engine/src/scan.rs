@@ -98,12 +98,23 @@ impl<'a> ChildScanner<'a> {
 
 /// Classifies a JSON value by its first significant byte.
 pub(crate) fn kind_of(bytes: &[u8]) -> NodeKind {
-    match bytes.iter().copied().find(|b| !b.is_ascii_whitespace()) {
-        Some(b'{') => NodeKind::Object,
-        Some(b'[') => NodeKind::Array,
-        Some(b'"') => NodeKind::String,
-        Some(b't' | b'f') => NodeKind::Bool,
-        Some(b'n') => NodeKind::Null,
+    bytes
+        .iter()
+        .copied()
+        .find(|b| !b.is_ascii_whitespace())
+        .map_or(NodeKind::Number, classify)
+}
+
+/// Classifies a JSON value by its leading byte, which must already be the first
+/// significant (non-whitespace) byte of the value. Anything that isn't an
+/// obvious container/string/keyword start is treated as a number.
+pub(crate) fn classify(b: u8) -> NodeKind {
+    match b {
+        b'{' => NodeKind::Object,
+        b'[' => NodeKind::Array,
+        b'"' => NodeKind::String,
+        b't' | b'f' => NodeKind::Bool,
+        b'n' => NodeKind::Null,
         _ => NodeKind::Number,
     }
 }
@@ -132,13 +143,22 @@ pub(crate) fn scan_value(bytes: &[u8], start: usize) -> Result<usize> {
 
 /// Returns the index just past the string literal beginning at `start`
 /// (which must be the opening quote), honoring `\`-escapes.
+///
+/// Uses a SIMD scan (`memchr2`) to jump straight to the next quote or backslash
+/// instead of inspecting every content byte. Strings are the bulk of most
+/// documents, so this dominates the scanner's throughput.
 pub(crate) fn scan_string(bytes: &[u8], start: usize) -> Result<usize> {
     let mut i = start + 1;
-    while let Some(&b) = bytes.get(i) {
-        match b {
-            b'\\' => i += 2,
-            b'"' => return Ok(i + 1),
-            _ => i += 1,
+    while let Some(slice) = bytes.get(i..) {
+        match memchr::memchr2(b'"', b'\\', slice) {
+            Some(rel) => {
+                let at = i + rel;
+                if bytes[at] == b'"' {
+                    return Ok(at + 1);
+                }
+                i = at + 2; // backslash: skip it and the byte it escapes
+            }
+            None => break,
         }
     }
     Err(EngineError::InvalidNode)
@@ -146,32 +166,26 @@ pub(crate) fn scan_string(bytes: &[u8], start: usize) -> Result<usize> {
 
 /// Returns the index just past the object/array beginning at `start`, tracking
 /// nesting depth while ignoring brackets that appear inside strings.
+///
+/// String contents are skipped in one [`scan_string`] (SIMD) pass rather than
+/// byte-by-byte, so only the structural skeleton is walked one byte at a time.
 pub(crate) fn scan_container(bytes: &[u8], start: usize) -> Result<usize> {
     let mut depth = 0usize;
-    let mut in_string = false;
     let mut i = start;
     while let Some(&b) = bytes.get(i) {
-        if in_string {
-            match b {
-                b'\\' => {
-                    i += 2;
-                    continue;
-                }
-                b'"' => in_string = false,
-                _ => {}
+        match b {
+            b'"' => {
+                i = scan_string(bytes, i)?;
+                continue;
             }
-        } else {
-            match b {
-                b'"' => in_string = true,
-                b'{' | b'[' => depth += 1,
-                b'}' | b']' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        return Ok(i + 1);
-                    }
+            b'{' | b'[' => depth += 1,
+            b'}' | b']' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Ok(i + 1);
                 }
-                _ => {}
             }
+            _ => {}
         }
         i += 1;
     }
