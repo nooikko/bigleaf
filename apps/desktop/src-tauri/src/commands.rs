@@ -134,12 +134,15 @@ pub async fn get_value(node: NodeRef, state: State<'_, AppState>) -> Result<Stri
 }
 
 /// Searches the indexed document. Errors clearly if the index is not yet ready.
+/// The scan is CPU-bound and runs on `spawn_blocking` so it never stalls the
+/// async runtime (which would freeze every other IPC command for its duration).
 #[tauri::command]
 pub async fn search(
     query: SearchQuery,
     state: State<'_, AppState>,
 ) -> Result<Vec<SearchHit>, String> {
-    // Clone the Arcs out so the search runs without holding any lock.
+    // Clone the Arcs out so the search runs without holding any lock, and so
+    // the closure below owns everything it needs to run on the blocking pool.
     let session = state
         .session
         .read()
@@ -154,7 +157,12 @@ pub async fn search(
         .as_ref()
         .map(Arc::clone)
         .ok_or_else(|| "index not ready".to_string())?;
-    engine_search(session.buffer(), index.as_ref(), &query).map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        engine_search(session.buffer(), index.as_ref(), &query)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
 }
 
 /// Derives the common schema of the root array's object records (sampled).

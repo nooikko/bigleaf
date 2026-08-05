@@ -20,7 +20,7 @@ thiserror = "2"
 
 # `tauri dev` builds in the `dev` profile (opt-level 0). The engine's hot path
 # is tight byte-scanning that runs ~7x slower unoptimized, which dominates
-# index-build time on large files. Optimize just the engine and its scan
+# index-build time on large files. Optimize just the engine and its scan/search
 # dependencies — they are small and rebuilt rarely, so incremental rebuilds of
 # the app shell (which stays at opt-level 0) stay fast.
 [profile.dev.package.json-engine]
@@ -30,4 +30,17 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.serde_json]
+opt-level = 3
+
+# Search's case-insensitive plain path runs through `aho-corasick` (and the
+# regex path through `regex` + `regex-automata`). All three rely heavily on
+# auto-vectorization and inlining — they're slow at opt-level 0, which
+# dominates dev-mode search latency on large files.
+[profile.dev.package.aho-corasick]
+opt-level = 3
+
+[profile.dev.package.regex]
+opt-level = 3
+
+[profile.dev.package.regex-automata]
 opt-level = 3

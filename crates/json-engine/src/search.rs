@@ -7,6 +7,7 @@
 //! the exact string the UI renders** (the decoded key / the scalar preview), so
 //! the frontend can highlight with `String.slice` and no byte/char drift.
 
+use aho_corasick::{AhoCorasick, AhoCorasickBuilder, MatchKind};
 use memchr::memmem;
 use serde::{Deserialize, Serialize};
 
@@ -91,7 +92,21 @@ pub fn search(
 
         if want_keys {
             if let Some(span) = index.key_span(i) {
-                if let Ok(decoded) = decode_key(slice(buffer, span)) {
+                let raw = slice(buffer, span);
+                // Fast path: most JSON keys have no escape sequences, so the
+                // raw bytes equal the decoded bytes and we can test the matcher
+                // directly — saving a per-node `String` allocation for the vast
+                // majority of nodes that don't match. Only allocate the decoded
+                // string when we need it for UTF-16 span computation, or when
+                // the key contains an escape (where raw and decoded differ).
+                if memchr::memchr(b'\\', raw).is_none() {
+                    if matcher.is_match(raw) {
+                        if let Ok(decoded) = decode_key(raw) {
+                            matched = true;
+                            key_spans = matcher.spans_utf16(&decoded);
+                        }
+                    }
+                } else if let Ok(decoded) = decode_key(raw) {
                     if matcher.is_match(decoded.as_bytes()) {
                         matched = true;
                         key_spans = matcher.spans_utf16(&decoded);
@@ -133,11 +148,14 @@ fn slice(buffer: &[u8], node: NodeRef) -> &[u8] {
     &buffer[node.offset as usize..(node.offset + node.len) as usize]
 }
 
-/// A compiled query. Case-sensitive plain text uses the SIMD `memmem` finder;
-/// case-insensitive plain text is compiled to an escaped regex so it reuses the
-/// regex engine's Unicode-aware case folding.
+/// A compiled query. Plain text — both case modes — uses a SIMD substring
+/// search (`memmem` for case-sensitive, `aho-corasick` with ASCII case folding
+/// for case-insensitive); regex falls through to the `regex` automaton. The
+/// previous fallback for case-insensitive plain text compiled it as a regex,
+/// which paid the regex DFA cost on every byte of every node.
 enum Matcher {
     Plain(memmem::Finder<'static>),
+    PlainCi { ac: AhoCorasick, needle_len: usize },
     Regex(regex::bytes::Regex),
 }
 
@@ -147,7 +165,19 @@ impl Matcher {
             SearchMode::Plain if query.case_sensitive => Ok(Self::Plain(
                 memmem::Finder::new(query.pattern.as_bytes()).into_owned(),
             )),
-            SearchMode::Plain => Self::regex(&regex::escape(&query.pattern), false),
+            SearchMode::Plain => {
+                // LeftmostFirst + non-overlapping iter so adjacent matches don't
+                // overlap, matching the case-sensitive memmem branch's semantics.
+                let ac = AhoCorasickBuilder::new()
+                    .ascii_case_insensitive(true)
+                    .match_kind(MatchKind::LeftmostFirst)
+                    .build([query.pattern.as_bytes()])
+                    .map_err(|e| EngineError::Regex(e.to_string()))?;
+                Ok(Self::PlainCi {
+                    ac,
+                    needle_len: query.pattern.len(),
+                })
+            }
             SearchMode::Regex => Self::regex(&query.pattern, query.case_sensitive),
         }
     }
@@ -164,6 +194,7 @@ impl Matcher {
     fn is_match(&self, haystack: &[u8]) -> bool {
         match self {
             Self::Plain(finder) => finder.find(haystack).is_some(),
+            Self::PlainCi { ac, .. } => ac.is_match(haystack),
             Self::Regex(regex) => regex.is_match(haystack),
         }
     }
@@ -181,6 +212,16 @@ impl Matcher {
                     let end = start + needle_len;
                     spans.push(byte_range_to_utf16(text, start, end));
                     from = end;
+                }
+            }
+            Self::PlainCi { ac, needle_len } => {
+                // The case-folded needle still matches the same byte length in
+                // the haystack (ASCII-only fold), so we use the configured
+                // needle_len directly rather than the match's reported end.
+                for m in ac.find_iter(bytes) {
+                    let start = m.start();
+                    let end = start + *needle_len;
+                    spans.push(byte_range_to_utf16(text, start, end));
                 }
             }
             Self::Regex(regex) => {

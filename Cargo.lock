@@ -1620,6 +1620,7 @@ dependencies = [
 name = "json-engine"
 version = "0.0.0"
 dependencies = [
+ "aho-corasick",
  "memchr",
  "memmap2",
  "rayon",

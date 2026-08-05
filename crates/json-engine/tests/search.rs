@@ -116,6 +116,43 @@ fn respects_max_results_cap() {
 }
 
 #[test]
+fn case_insensitive_plain_matches_regex_path() {
+    // The case-insensitive plain branch now uses aho-corasick (SIMD) instead
+    // of the regex DFA. Its hits and spans must match the equivalent regex
+    // query (which is what we used to route the case-insensitive plain path
+    // through) on the same document.
+    let buf = br#"{"NAME":"Alice","name":"alice","note":"contains TEST and test"}"#;
+    let plain = run(
+        buf,
+        &query("test", SearchScope::Both, SearchMode::Plain, false),
+    );
+    let regex = run(
+        buf,
+        &query("test", SearchScope::Both, SearchMode::Regex, false),
+    );
+    assert_eq!(plain.len(), regex.len());
+    for (a, b) in plain.iter().zip(regex.iter()) {
+        assert_eq!((a.node.offset, a.node.len), (b.node.offset, b.node.len));
+        assert_eq!(a.key_spans, b.key_spans);
+        assert_eq!(a.preview_spans, b.preview_spans);
+    }
+}
+
+#[test]
+fn escaped_keys_still_match_after_decode() {
+    // The key is `\u006e\u0061\u006d\u0065` (an escaped "name"): the raw
+    // bytes contain no literal "name" substring, so the matcher must detect the
+    // backslash and fall back to decode_key for search to find it.
+    let buf = br#"[{"\u006e\u0061\u006d\u0065":"x"}]"#;
+    let hits = run(
+        buf,
+        &query("name", SearchScope::Keys, SearchMode::Plain, true),
+    );
+    assert_eq!(hits.len(), 1);
+    assert!(!hits[0].key_spans.is_empty());
+}
+
+#[test]
 fn spans_are_utf16_offsets() {
     // Preview is `"😀ab"`; the emoji is one char but two UTF-16 units.
     // In the displayed string, "ab" sits at UTF-16 indices 3..5.
