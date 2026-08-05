@@ -34,11 +34,17 @@ export interface TreeNode {
   depth: number;
   isExpanded: boolean;
   isLoading: boolean;
-  /** How many of `childCount` children are currently spliced into the view. */
+  /** How many child rows are currently spliced into the view. This can be less
+   * than `childCount` even when everything is loaded, because `childCount` is
+   * structural and hidden fields remove rows without changing it. */
   loadedCount: number;
   label: string | null;
   /** True while the exact `childCount` is still being computed by the index. */
   countPending: boolean;
+  /** True once a short page has proved there are no more children to fetch.
+   * Paging termination is tracked separately from `childCount` precisely
+   * because the two can legitimately disagree under a hidden-field filter. */
+  allLoaded: boolean;
 }
 
 export type SearchScope = "keys" | "values" | "both";

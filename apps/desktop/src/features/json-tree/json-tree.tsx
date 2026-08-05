@@ -54,7 +54,13 @@ const buildRows = (nodes: TreeNode[]): VirtualRow[] => {
         kind: "load-more",
         parentId: top.id,
         depth: top.depth + 1,
-        remaining: top.countPending ? null : top.childCount - top.loadedCount,
+        // `childCount` is structural and `loadedCount` counts rendered rows, so
+        // their difference is only a usable "N more" while nothing is filtered
+        // out. When it isn't meaningful the row just says "load more".
+        remaining:
+          top.countPending || top.childCount <= top.loadedCount
+            ? null
+            : top.childCount - top.loadedCount,
         isLoading: top.isLoading,
       });
     }
@@ -63,7 +69,7 @@ const buildRows = (nodes: TreeNode[]): VirtualRow[] => {
   for (const node of nodes) {
     flush(node.depth);
     rows.push({ kind: "node", node });
-    if (node.isExpanded && (node.countPending || node.loadedCount < node.childCount)) {
+    if (node.isExpanded && !node.allLoaded) {
       pending.push(node);
     }
   }

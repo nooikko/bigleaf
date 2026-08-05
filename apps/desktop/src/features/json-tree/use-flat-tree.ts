@@ -18,6 +18,7 @@ const toTreeNode = (summary: NodeSummary, depth: number): TreeNode => ({
   loadedCount: 0,
   label: summary.label,
   countPending: summary.countPending,
+  allLoaded: false,
 });
 
 const isExpandable = (node: TreeNode): boolean =>
@@ -132,9 +133,11 @@ export const useFlatTree = (): UseFlatTreeResult => {
           return;
         }
         const childNodes = children.map((child) => toTreeNode(child, parent.depth + 1));
-        // A short first page means all children are loaded — pin the exact count
-        // and clear the pending flag (resolves a deferred-count root in place).
-        const complete = childNodes.length < CHILD_PAGE_LIMIT;
+        // A short page proves there is nothing more to fetch. It does not
+        // establish `childCount`: rows are post-filter, the count is structural,
+        // and the two diverge whenever a hidden field is configured. The count
+        // comes from the index (via `patchRootNode`), never from paging.
+        const allLoaded = childNodes.length < CHILD_PAGE_LIMIT;
         commit([
           ...current.slice(0, index),
           {
@@ -142,7 +145,7 @@ export const useFlatTree = (): UseFlatTreeResult => {
             isExpanded: true,
             isLoading: false,
             loadedCount: childNodes.length,
-            ...(complete ? { childCount: childNodes.length, countPending: false } : {}),
+            allLoaded,
           },
           ...childNodes,
           ...current.slice(index + 1),
@@ -159,9 +162,9 @@ export const useFlatTree = (): UseFlatTreeResult => {
   const loadMore = useCallback(
     async (nodeId: string) => {
       const node = nodesRef.current.find((entry) => entry.id === nodeId);
-      // While the count is pending we don't know the total, so always try the
-      // next page; otherwise stop once everything is loaded.
-      if (!node || (!node.countPending && node.loadedCount >= node.childCount)) {
+      // Termination is `allLoaded`, not a comparison against `childCount` —
+      // filtered rows make `loadedCount` stop short of the structural total.
+      if (!node || node.allLoaded) {
         return;
       }
       setLoading(nodeId, true);
@@ -176,15 +179,14 @@ export const useFlatTree = (): UseFlatTreeResult => {
         const insertAt = subtreeEnd(current, index, parent.depth);
         const childNodes = more.map((child) => toTreeNode(child, parent.depth + 1));
         const loadedCount = parent.loadedCount + childNodes.length;
-        // A short page means the end — pin the exact count and clear pending.
-        const complete = childNodes.length < CHILD_PAGE_LIMIT;
+        const allLoaded = childNodes.length < CHILD_PAGE_LIMIT;
         commit([
           ...current.slice(0, index),
           {
             ...parent,
             isLoading: false,
             loadedCount,
-            ...(complete ? { childCount: loadedCount, countPending: false } : {}),
+            allLoaded,
           },
           ...current.slice(index + 1, insertAt),
           ...childNodes,
@@ -221,7 +223,7 @@ export const useFlatTree = (): UseFlatTreeResult => {
         }
         while (!nodesRef.current.some((entry) => entry.id === nextId)) {
           const current = nodesRef.current.find((entry) => entry.id === ancestorId);
-          if (!current || current.loadedCount >= current.childCount) {
+          if (!current || current.allLoaded) {
             break;
           }
           await loadMore(ancestorId);

@@ -127,14 +127,15 @@ pub async fn get_children(
         .as_ref()
         .map(Arc::clone)
         .ok_or_else(|| "no file open".to_string())?;
-    // Summarizing a page walks each child in full to count it, so this is
-    // CPU-bound and scales with the children's size — it belongs on the
-    // blocking pool, not on the async runtime shared with every other command.
+    // Summarizing a page is CPU-bound and scales with the children's size, so
+    // it belongs on the blocking pool, not the async runtime shared with every
+    // other command.
     tauri::async_runtime::spawn_blocking(move || {
         let options = RenderOptions {
             display_key: display_key.as_deref(),
             hidden_fields: &hidden_fields,
             preview_fields: &preview_fields,
+            index: None,
         };
         json_engine::get_children(session.buffer(), node, offset, limit, &options)
     })

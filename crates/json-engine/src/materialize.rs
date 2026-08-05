@@ -28,11 +28,17 @@ const INLINE_PREVIEW_TOTAL_CHARS: usize = 80;
 /// Per-file render preferences applied when summarizing children: hides
 /// specific object keys entirely, pins a `display_key` as each record's label,
 /// and lets the user choose which keys appear in object previews.
-#[derive(Default, Debug, Clone)]
+///
+/// `index`, when supplied, is only an accelerator: it answers "how many
+/// children does this container have" without walking the container. Counts are
+/// **structural** — they describe the document, not the filtered view — which is
+/// precisely why the index can answer them at all. See [`container_preview`].
+#[derive(Default, Clone)]
 pub struct RenderOptions<'a> {
     pub display_key: Option<&'a str>,
     pub hidden_fields: &'a [String],
     pub preview_fields: &'a [String],
+    pub index: Option<&'a crate::index::StructuralIndex>,
 }
 
 /// Returns the immediate children of `node`, paginated by `offset`/`limit`.
@@ -153,14 +159,17 @@ pub(crate) fn summarize_with_options(
     options: &RenderOptions<'_>,
 ) -> Result<NodeSummary> {
     let kind = kind_of(text.as_bytes());
+    let offset = offset_in(buffer, text);
     let (child_count, preview, label) = match kind {
-        NodeKind::Object | NodeKind::Array => container_preview(text.as_bytes(), kind, options)?,
+        NodeKind::Object | NodeKind::Array => {
+            container_preview(text.as_bytes(), kind, options, offset)?
+        }
         _ => (0, preview_scalar(text), None),
     };
 
     Ok(NodeSummary {
         node: NodeRef {
-            offset: offset_in(buffer, text),
+            offset,
             len: text.len() as u64,
         },
         key,
@@ -176,18 +185,36 @@ pub(crate) fn summarize_with_options(
 /// children — `{ uuid: "1780…", name: "Caffeine timing", +5 }` rather than a
 /// generic `{ 7 keys }`. Objects respect `options.preview_fields` (specific
 /// keys, in the order given) when set; otherwise the first few children get
-/// inlined. Hidden fields never appear in the preview and don't count toward
-/// the displayed total.
+/// inlined. Hidden fields never appear in the preview.
+///
+/// **`child_count` is structural**: it counts what the document contains, not
+/// what survives `hidden_fields`. Hiding a key removes its row, it does not
+/// change how many children the node has. That rule is what makes the count
+/// answerable from the structural index — which is render-agnostic and cannot
+/// know about per-file view settings — and it is what lets this walk stop early
+/// instead of visiting every child just to arrive at a total.
+///
+/// Paging does **not** derive from this number; a short page is what proves the
+/// end of a container (see `useFlatTree`), and that stays correct under
+/// filtering because a short page means the scanner was exhausted.
 fn container_preview(
     bytes: &[u8],
     kind: NodeKind,
     options: &RenderOptions<'_>,
+    offset: u64,
 ) -> Result<(u64, String, Option<String>)> {
     let (open, close, item_word) = match kind {
         NodeKind::Object => ('{', '}', "key"),
         NodeKind::Array => ('[', ']', "item"),
         _ => return Err(EngineError::InvalidNode),
     };
+    // An indexed count lets the walk stop as soon as the preview (and label)
+    // are settled, rather than running to the end purely to count.
+    let indexed_count = options.index.and_then(|index| {
+        index
+            .slot_for_offset(offset)
+            .and_then(|s| index.child_count_at(s))
+    });
     // The display-key label is picked up during this same walk. It used to be a
     // second full scan of the object (`extract_label`), so every record was
     // walked twice whenever a primary display key was configured.
@@ -220,12 +247,13 @@ fn container_preview(
                 label = label_for_value(value_bytes);
             }
         }
+        // Structural: counted before the hidden-field filter (see the doc note).
+        count += 1;
         if let Some(k) = key_text.as_deref() {
             if options.hidden_fields.iter().any(|h| h == k) {
                 continue;
             }
         }
-        count += 1;
 
         if use_preview_fields {
             if let Some(k) = key_text {
@@ -237,6 +265,12 @@ fn container_preview(
         }
 
         if budget_exhausted || inlined.len() >= INLINE_PREVIEW_ITEMS {
+            // Nothing further can change the preview. If the count is already
+            // known and any label has been found, the rest of the walk is pure
+            // waste — this is the early exit the indexed count buys.
+            if indexed_count.is_some() && (display_key.is_none() || label.is_some()) {
+                break;
+            }
             continue;
         }
         let rendered = render_child_inline(value_bytes, key_text.as_deref());
@@ -260,6 +294,10 @@ fn container_preview(
         }
         inlined = ordered;
     }
+
+    // The index is authoritative when present: the walk above may have stopped
+    // early, so its running tally is a lower bound rather than a total.
+    let count = indexed_count.unwrap_or(count);
 
     if count == 0 {
         return Ok((0, format!("{}{}", open, close), label));

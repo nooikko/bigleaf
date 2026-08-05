@@ -87,7 +87,7 @@ describe("useFlatTree", () => {
       await waitFor(() => expect(result.current.nodes).toHaveLength(2));
     });
 
-    it("pins the exact count when a short first page proves the end", async () => {
+    it("marks a short first page as fully loaded without inventing a count", async () => {
       mockGetChildren.mockResolvedValue(leaves(10, 2));
       const { result } = renderHook(() => useFlatTree());
       act(() => result.current.reset(container(0, 0, { countPending: true })));
@@ -96,8 +96,12 @@ describe("useFlatTree", () => {
       if (!root) throw new Error("no root");
       await act(async () => result.current.toggle(root));
 
-      await waitFor(() => expect(result.current.nodes[0]?.countPending).toBe(false));
-      expect(result.current.nodes[0]?.childCount).toBe(2);
+      // Paging knows it reached the end. It must not conclude the node has two
+      // children from that: rows are post-filter and `childCount` is
+      // structural, so a hidden field would make the inferred number wrong.
+      // The count is the index's to supply.
+      await waitFor(() => expect(result.current.nodes[0]?.allLoaded).toBe(true));
+      expect(result.current.nodes[0]?.countPending).toBe(true);
     });
 
     it("keeps the count pending when the first page is full", async () => {
@@ -109,9 +113,10 @@ describe("useFlatTree", () => {
       if (!root) throw new Error("no root");
       await act(async () => result.current.toggle(root));
 
-      // A full page proves nothing about the total, so the flag must survive.
+      // A full page proves nothing about the total, so neither flag may be set.
       await waitFor(() => expect(result.current.nodes).toHaveLength(CHILD_PAGE_LIMIT + 1));
       expect(result.current.nodes[0]?.countPending).toBe(true);
+      expect(result.current.nodes[0]?.allLoaded).toBe(false);
     });
 
     it("loads another page while the count is unknown", async () => {
@@ -124,14 +129,15 @@ describe("useFlatTree", () => {
       await act(async () => result.current.toggle(root));
       await waitFor(() => expect(result.current.nodes).toHaveLength(CHILD_PAGE_LIMIT + 1));
 
-      // loadMore must not short-circuit on `loadedCount >= childCount` (0) here.
+      // loadMore must not short-circuit by comparing loadedCount to childCount,
+      // which is 0 while pending and post-filter-incomparable in general.
       mockGetChildren.mockResolvedValueOnce(leaves(9000, 3));
       await act(async () => {
         await result.current.loadMore("0");
       });
 
-      await waitFor(() => expect(result.current.nodes[0]?.countPending).toBe(false));
-      expect(result.current.nodes[0]?.childCount).toBe(CHILD_PAGE_LIMIT + 3);
+      await waitFor(() => expect(result.current.nodes[0]?.allLoaded).toBe(true));
+      expect(result.current.nodes[0]?.loadedCount).toBe(CHILD_PAGE_LIMIT + 3);
     });
 
     it("backfills the root count from the index", () => {
@@ -197,6 +203,28 @@ describe("useFlatTree", () => {
       await waitFor(() => expect(result.current.nodes).toHaveLength(2));
       expect(result.current.nodes.map((n) => n.id)).toEqual(["0", "10"]);
     });
+  });
+
+  it("keeps the index count when fewer rows come back than the node has", async () => {
+    // The regression this rule exists to prevent. An object root with a hidden
+    // field: the index reports 4 children, the page renders 3. The count must
+    // stay 4 rather than being rewritten to the number of visible rows, or the
+    // displayed number changes under the user as the page settles.
+    mockGetChildren.mockResolvedValue(leaves(10, 3));
+    const { result } = renderHook(() => useFlatTree());
+    act(() => result.current.reset(container(0, 0, { countPending: true })));
+
+    act(() =>
+      result.current.patchRootNode(container(0, 4, { preview: "{ 4 keys }", countPending: false })),
+    );
+    const root = result.current.nodes[0];
+    if (!root) throw new Error("no root");
+    await act(async () => result.current.toggle(root));
+
+    await waitFor(() => expect(result.current.nodes[0]?.allLoaded).toBe(true));
+    expect(result.current.nodes[0]?.childCount).toBe(4);
+    expect(result.current.nodes[0]?.loadedCount).toBe(3);
+    expect(result.current.nodes[0]?.preview).toBe("{ 4 keys }");
   });
 
   it("surfaces a failed page load without wedging the loading flag", async () => {
