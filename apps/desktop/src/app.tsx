@@ -13,6 +13,7 @@ import { SearchBar, type SearchBarHandle } from "@/features/search/search-bar";
 import { useSearch } from "@/features/search/use-search";
 import { SessionPanel } from "@/features/sessions/session-panel";
 import { logger } from "@/lib/logger";
+import { isMacOS } from "@/lib/platform";
 import { getValue } from "@/lib/tauri-ipc";
 import { useTheme } from "@/lib/theme";
 
@@ -22,6 +23,11 @@ const containerPreview = (kind: NodeSummary["kind"], count: number): string => {
 };
 
 const FOCUS_PULSE_MS = 480;
+
+// Room for the macOS traffic lights, which overlay the content area. Windows
+// and Linux draw their controls in their own title bar, so the gap there would
+// just be dead space at the wrong end of the header.
+const TITLEBAR_INSET = isMacOS() ? "pl-[82px]" : "pl-3";
 
 export const App = () => {
   const { nodes, reset, patchRootNode, toggle, loadMore, expandPath, refresh } = useFlatTree();
@@ -272,7 +278,7 @@ export const App = () => {
     <div className="flex h-screen w-screen flex-col bg-background text-foreground">
       <header
         data-tauri-drag-region
-        className="relative flex h-9 shrink-0 items-center gap-3 border-b pr-2 pl-[82px]"
+        className={`relative flex h-9 shrink-0 items-center gap-3 border-b pr-2 ${TITLEBAR_INSET}`}
       >
         <div data-tauri-drag-region className="flex shrink-0 items-center gap-1.5 select-none">
           <span
