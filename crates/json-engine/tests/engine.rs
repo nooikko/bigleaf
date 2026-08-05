@@ -1,6 +1,6 @@
 use std::io::Write;
 
-use json_engine::{get_children, get_value, FileSession, NodeKind};
+use json_engine::{get_children, get_value, FileSession, NodeKind, StructuralIndex};
 use tempfile::NamedTempFile;
 
 fn temp_json(content: &str) -> NamedTempFile {
@@ -207,4 +207,64 @@ fn long_scalar_values_are_not_truncated() {
     // The preview is the raw JSON token (quoted), returned in full — no ellipsis.
     assert_eq!(big.preview, format!(r#""{long}""#));
     assert!(!big.preview.contains('…'));
+}
+
+#[test]
+fn empty_and_whitespace_only_files_error_cleanly() {
+    // `root_shell` used to hand the static "" literal to `summarize`, whose
+    // offset is recovered by pointer math — the subtraction underflowed and
+    // panicked in debug, or produced a garbage offset in release.
+    for content in ["", "   \n  \t"] {
+        let file = temp_json(content);
+        let session = FileSession::open(file.path()).expect("open");
+        let err = json_engine::root_shell(session.buffer())
+            .expect_err("empty document must not be summarized");
+        assert!(
+            matches!(err, json_engine::EngineError::EmptyDocument),
+            "unexpected error for {content:?}: {err}"
+        );
+        assert!(session.root().is_err(), "root() must agree for {content:?}");
+    }
+}
+
+#[test]
+fn multi_document_input_is_rejected_not_truncated() {
+    // Newline-delimited JSON used to scan cleanly as its *first* value: the
+    // tree showed one record and the index reported success, silently
+    // misrepresenting the file. Both roots (object and array) must refuse it.
+    let cases = [
+        "{\"a\":1}\n{\"a\":2}\n{\"a\":3}\n",
+        "[1,2]\n[3,4]\n",
+        "{\"a\":1} trailing junk",
+    ];
+    for content in cases {
+        let file = temp_json(content);
+        let session = FileSession::open(file.path()).expect("open");
+        let buffer = session.buffer();
+        assert!(
+            StructuralIndex::build(buffer, |_, _| {}).is_err(),
+            "index build accepted multi-document input: {content:?}"
+        );
+        // The array fast path skips the whole-document walk, so it must never
+        // hand back a usable layout here — either it errors, or it declines the
+        // root as "not an array" and the serial build above does the rejecting.
+        assert!(
+            !matches!(json_engine::top_level_array_ranges(buffer), Ok(Some(_))),
+            "array fast path accepted multi-document input: {content:?}"
+        );
+    }
+}
+
+#[test]
+fn single_document_with_surrounding_whitespace_still_opens() {
+    // The trailing-content check must not reject ordinary trailing newlines.
+    let file = temp_json("\n  [1, 2, 3]  \n\n");
+    let session = FileSession::open(file.path()).expect("open");
+    let buffer = session.buffer();
+    let index = StructuralIndex::build(buffer, |_, _| {}).expect("build");
+    assert_eq!(index.root_child_count(), 3);
+    let (_, _, ranges) = json_engine::top_level_array_ranges(buffer)
+        .expect("scan")
+        .expect("array root");
+    assert_eq!(ranges.len(), 3);
 }

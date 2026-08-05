@@ -99,7 +99,10 @@ pub fn get_children(
 pub fn root_shell(buffer: &[u8]) -> Result<NodeSummary> {
     let start = skip_ws(buffer, 0);
     let Some(&lead) = buffer.get(start) else {
-        return summarize(buffer, None, ""); // empty / whitespace-only document
+        // Empty or whitespace-only: there is no root value to summarize. This
+        // must not fall through to `summarize`, whose offset is recovered by
+        // pointer math and requires a genuine subslice of `buffer`.
+        return Err(EngineError::EmptyDocument);
     };
     let kind = classify(lead);
     if matches!(kind, NodeKind::Object | NodeKind::Array) {
@@ -363,9 +366,16 @@ pub(crate) fn decode_key(raw: &[u8]) -> Result<String> {
 
 fn offset_in(buffer: &[u8], text: &str) -> u64 {
     // `text` is a subslice of `buffer`; recover its absolute byte offset.
+    // A caller passing a string from anywhere else (a literal, an owned
+    // `String`) yields a meaningless difference, so assert it in debug and
+    // saturate in release rather than underflowing into a huge offset.
     let base = buffer.as_ptr() as usize;
     let here = text.as_ptr() as usize;
-    (here - base) as u64
+    debug_assert!(
+        here >= base && here + text.len() <= base + buffer.len(),
+        "offset_in requires `text` to be a subslice of `buffer`"
+    );
+    here.saturating_sub(base) as u64
 }
 
 /// Trims raw scalar text into a display-ready preview. The full value is

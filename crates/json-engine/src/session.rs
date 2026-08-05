@@ -40,6 +40,9 @@ impl FileSession {
     pub fn root(&self) -> Result<NodeSummary> {
         let buffer = self.buffer();
         let text = std::str::from_utf8(buffer)?.trim();
+        if text.is_empty() {
+            return Err(crate::error::EngineError::EmptyDocument);
+        }
         materialize::summarize(buffer, None, text)
     }
 }

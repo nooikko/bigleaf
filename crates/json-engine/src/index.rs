@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::error::{EngineError, Result};
-use crate::scan::{classify, scan_scalar, scan_string, skip_ws, ChildScanner};
+use crate::scan::{classify, ensure_no_trailing, scan_scalar, scan_string, skip_ws, ChildScanner};
 
 /// The JSON type of a node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -256,6 +256,13 @@ impl StructuralIndex {
             }
         }
 
+        // A document holds exactly one value; anything left over means this is
+        // NDJSON or has trailing junk, which would otherwise index as just the
+        // first value. Skipped when capped, where stopping early is expected.
+        if !index.partial {
+            ensure_no_trailing(buffer, pos)?;
+        }
+
         // Geometric growth can leave the arrays over-allocated; the index
         // outlives the build (resident while the file is open), so trim once to
         // hold exactly the document's nodes.
@@ -439,6 +446,9 @@ pub fn top_level_array_ranges(buffer: &[u8]) -> Result<Option<ArrayLayout>> {
     // The element ends just before whitespace + the closing ']'.
     let after_last = ranges.last().map_or(start + 1, |&(_, end)| end);
     let array_end = skip_ws(buffer, after_last) + 1;
+    // This fast path skips the whole-document walk that `build` uses to notice
+    // a second document, so it has to make the same check itself.
+    ensure_no_trailing(buffer, array_end)?;
     Ok(Some((start, array_end, ranges)))
 }
 

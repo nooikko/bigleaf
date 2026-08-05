@@ -192,6 +192,19 @@ pub(crate) fn scan_container(bytes: &[u8], start: usize) -> Result<usize> {
     Err(EngineError::InvalidNode)
 }
 
+/// Fails when anything other than whitespace follows `after` in `bytes`.
+///
+/// A JSON document holds exactly one value. Newline-delimited JSON (and a file
+/// with trailing junk) would otherwise scan cleanly as its *first* value, and
+/// the viewer would show that one record as if it were the whole file — so the
+/// leftover bytes are treated as an error rather than ignored.
+pub(crate) fn ensure_no_trailing(bytes: &[u8], after: usize) -> Result<()> {
+    if skip_ws(bytes, after) < bytes.len() {
+        return Err(EngineError::TrailingContent);
+    }
+    Ok(())
+}
+
 /// Returns the index just past a scalar (number/`true`/`false`/`null`) starting
 /// at `start`, i.e. up to the next structural character or whitespace.
 pub(crate) fn scan_scalar(bytes: &[u8], start: usize) -> usize {

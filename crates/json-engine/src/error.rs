@@ -13,6 +13,13 @@ pub enum EngineError {
     Regex(String),
     #[error("invalid node range")]
     InvalidNode,
+    #[error("the file is empty")]
+    EmptyDocument,
+    #[error(
+        "the file contains more than one JSON document (newline-delimited JSON \
+         is not supported yet); only the first would be shown, so it was not opened"
+    )]
+    TrailingContent,
 }
 
 pub type Result<T> = std::result::Result<T, EngineError>;
