@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::error::{EngineError, Result};
-use crate::scan::{classify, scan_scalar, scan_string, skip_ws};
+use crate::scan::{classify, scan_scalar, scan_string, skip_ws, ChildScanner};
 
 /// The JSON type of a node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -37,6 +37,10 @@ pub struct NodeSummary {
     pub preview: String,
     /// The configured primary-display-key's value for object records, when set.
     pub label: Option<String>,
+    /// True when `child_count` is not yet known — a non-empty root returned
+    /// before its background index finished. The UI shows a placeholder preview
+    /// and treats the node as expandable until the exact count is backfilled.
+    pub count_pending: bool,
 }
 
 /// Safety ceiling on indexed nodes — a **stop condition, not a pre-allocation**.
@@ -79,6 +83,80 @@ pub struct StructuralIndex {
 }
 
 impl StructuralIndex {
+    /// Indexes an array whose top-level element byte ranges are already known,
+    /// building each element's subtree in parallel ([`rayon`]) and merging.
+    ///
+    /// This only pays off when the caller **already has** the element ranges: a
+    /// standalone scan to find them costs about as much as the whole serial build
+    /// (it must walk every element's structure), so it would not be worth it on
+    /// its own. The open path, however, must scan the root array anyway to count
+    /// its children — so it reuses that one scan for both the count and these
+    /// ranges, and the background build here drops to just the (parallel) per-
+    /// element work. The merge preserves the serial build's invariants — `offsets`
+    /// ascending, `parents[i] < i`, pre-order — so the result is identical to
+    /// [`build`], just produced across cores.
+    pub fn build_with_ranges(
+        buffer: &[u8],
+        array_start: usize,
+        array_end: usize,
+        ranges: &[(usize, usize)],
+        mut on_progress: impl FnMut(u32, u64),
+    ) -> Result<Self> {
+        use rayon::prelude::*;
+
+        // Each element is an independent subtree → index them in parallel. Offsets
+        // are element-relative (0-based) and each sub-index's root is local slot 0.
+        let subs: Vec<StructuralIndex> = ranges
+            .par_iter()
+            .map(|&(s, e)| StructuralIndex::build(&buffer[s..e], |_, _| {}))
+            .collect::<Result<Vec<_>>>()?;
+
+        let total = 1 + subs.iter().map(StructuralIndex::node_count).sum::<usize>();
+        let mut index = Self::default();
+        index.reserve(total.min(DEFAULT_NODE_CAP as usize + 1));
+        // Global root (slot 0): the whole array.
+        index.push(array_start, array_end, None, NodeKind::Array, NO_PARENT);
+
+        let mut base = 1u32; // global slot where the current element's nodes start
+        let mut reported = 0usize;
+        for (&(s, e), sub) in ranges.iter().zip(&subs) {
+            let n = sub.node_count();
+            if index.offsets.len() + n > DEFAULT_NODE_CAP as usize {
+                index.partial = true;
+                break;
+            }
+            index.partial |= sub.partial;
+            let s = s as u32;
+            // Rebase: offsets/key-offsets become absolute (+s); parents become
+            // global (+base), and each element's local root (NO_PARENT) re-parents
+            // to the global array root (slot 0).
+            index.offsets.extend(sub.offsets.iter().map(|&o| o + s));
+            index.lengths.extend_from_slice(&sub.lengths);
+            index.key_lengths.extend_from_slice(&sub.key_lengths);
+            index.key_offsets.extend(
+                sub.key_offsets
+                    .iter()
+                    .zip(&sub.key_lengths)
+                    .map(|(&ko, &kl)| if kl > 0 { ko + s } else { 0 }),
+            );
+            index.kinds.extend_from_slice(&sub.kinds);
+            index.parents.extend(
+                sub.parents
+                    .iter()
+                    .map(|&p| if p == NO_PARENT { 0 } else { p + base }),
+            );
+            base += n as u32;
+            if index.offsets.len() >= reported + PROGRESS_INTERVAL {
+                reported = index.offsets.len();
+                on_progress(reported as u32, e as u64);
+            }
+        }
+
+        index.shrink_to_fit();
+        on_progress(index.offsets.len() as u32, buffer.len() as u64);
+        Ok(index)
+    }
+
     /// Builds the index over `buffer` in a **single linear pass**: one cursor
     /// walks the document while a stack of open containers tracks nesting. Each
     /// byte is examined exactly once — a container's extent is discovered by
@@ -292,6 +370,12 @@ impl StructuralIndex {
         self.partial
     }
 
+    /// Number of immediate children of the root (nodes whose parent is slot 0).
+    /// Used to backfill the root's deferred child count once the build finishes.
+    pub fn root_child_count(&self) -> u64 {
+        self.parents.iter().filter(|&&p| p == 0).count() as u64
+    }
+
     /// The byte range of node `i`.
     pub fn node_ref(&self, i: usize) -> NodeRef {
         NodeRef {
@@ -331,6 +415,31 @@ impl StructuralIndex {
         path.reverse();
         path
     }
+}
+
+/// The layout of an array root: `(array_start, array_end, element_ranges)`, each
+/// element range an absolute `(start, end)` byte span; `element_ranges.len()` is
+/// the array's child count.
+pub type ArrayLayout = (usize, usize, Vec<(usize, usize)>);
+
+/// For an array root, returns its [`ArrayLayout`]; `None` when the root is not an
+/// array. A single structural pass (via [`ChildScanner`]); the open path uses it
+/// both to count the root's children and to drive the parallel build, so the
+/// document is scanned once instead of twice.
+pub fn top_level_array_ranges(buffer: &[u8]) -> Result<Option<ArrayLayout>> {
+    let start = skip_ws(buffer, 0);
+    if buffer.get(start) != Some(&b'[') {
+        return Ok(None);
+    }
+    let mut scanner = ChildScanner::new(&buffer[start..], NodeKind::Array)?;
+    let mut ranges = Vec::new();
+    while let Some(child) = scanner.next_child()? {
+        ranges.push((start + child.start, start + child.end));
+    }
+    // The element ends just before whitespace + the closing ']'.
+    let after_last = ranges.last().map_or(start + 1, |&(_, end)| end);
+    let array_end = skip_ws(buffer, after_last) + 1;
+    Ok(Some((start, array_end, ranges)))
 }
 
 /// An open container on the build stack. `slot` is its node index (whose length

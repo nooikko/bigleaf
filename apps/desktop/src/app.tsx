@@ -9,8 +9,13 @@ import { SearchBar } from "@/features/search/search-bar";
 import { useSearch } from "@/features/search/use-search";
 import { SessionPanel } from "@/features/sessions/session-panel";
 
+const containerPreview = (kind: NodeSummary["kind"], count: number): string => {
+  const label = `${count} ${kind === "object" ? "key" : "item"}${count === 1 ? "" : "s"}`;
+  return kind === "object" ? `{ ${label} }` : `[ ${label} ]`;
+};
+
 export const App = () => {
-  const { nodes, reset, toggle, loadMore, expandPath } = useFlatTree();
+  const { nodes, reset, patchRootNode, toggle, loadMore, expandPath } = useFlatTree();
   const rootRef = useRef<NodeSummary | null>(null);
 
   const handleOpened = useCallback(
@@ -20,7 +25,30 @@ export const App = () => {
     },
     [reset],
   );
-  const { open, fileName, error, isOpening, indexState, indexProgress } = useOpenFile(handleOpened);
+  // The root opens with a deferred child count; backfill it (and the preview)
+  // in place once the background index reports the exact number.
+  const handleRootCount = useCallback(
+    (childCount: number) => {
+      const root = rootRef.current;
+      if (!root?.countPending || !Number.isFinite(childCount)) {
+        return;
+      }
+      const patched: NodeSummary = {
+        ...root,
+        childCount,
+        preview: containerPreview(root.kind, childCount),
+        countPending: false,
+      };
+      rootRef.current = patched;
+      patchRootNode(patched);
+    },
+    [patchRootNode],
+  );
+
+  const { open, fileName, error, isOpening, indexState, indexProgress } = useOpenFile(
+    handleOpened,
+    handleRootCount,
+  );
 
   // Re-seed the tree from the root so re-fetched children pick up label changes.
   const resetToRoot = useCallback(() => {

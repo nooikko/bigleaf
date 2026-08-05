@@ -17,10 +17,11 @@ const toTreeNode = (summary: NodeSummary, depth: number): TreeNode => ({
   isLoading: false,
   loadedCount: 0,
   label: summary.label,
+  countPending: summary.countPending,
 });
 
 const isExpandable = (node: TreeNode): boolean =>
-  (node.kind === "object" || node.kind === "array") && node.childCount > 0;
+  (node.kind === "object" || node.kind === "array") && (node.childCount > 0 || node.countPending);
 
 /** Index just past `index`'s subtree: the first later row at depth <= `depth`. */
 const subtreeEnd = (nodes: TreeNode[], index: number, depth: number): number => {
@@ -38,6 +39,8 @@ const subtreeEnd = (nodes: TreeNode[], index: number, depth: number): number => 
 export interface UseFlatTreeResult {
   nodes: TreeNode[];
   reset: (root: NodeSummary) => void;
+  /** Backfills the root node's childCount/preview once the index reports them. */
+  patchRootNode: (summary: NodeSummary) => void;
   toggle: (node: TreeNode) => void;
   loadMore: (nodeId: string) => Promise<void>;
   /** Expands every ancestor in `path` (root → target), paging as needed, and
@@ -74,6 +77,26 @@ export const useFlatTree = (): UseFlatTreeResult => {
     [commit],
   );
 
+  // The root opens with a deferred count; once the index reports it, patch the
+  // root row's count/preview in place (its loaded children, if any, are kept).
+  const patchRootNode = useCallback(
+    (summary: NodeSummary) => {
+      commit(
+        nodesRef.current.map((node, i) =>
+          i === 0
+            ? {
+                ...node,
+                childCount: summary.childCount,
+                preview: summary.preview,
+                countPending: summary.countPending,
+              }
+            : node,
+        ),
+      );
+    },
+    [commit],
+  );
+
   const collapse = useCallback(
     (id: string) => {
       const current = nodesRef.current;
@@ -104,9 +127,18 @@ export const useFlatTree = (): UseFlatTreeResult => {
           return;
         }
         const childNodes = children.map((child) => toTreeNode(child, parent.depth + 1));
+        // A short first page means all children are loaded — pin the exact count
+        // and clear the pending flag (resolves a deferred-count root in place).
+        const complete = childNodes.length < CHILD_PAGE_LIMIT;
         commit([
           ...current.slice(0, index),
-          { ...parent, isExpanded: true, isLoading: false, loadedCount: childNodes.length },
+          {
+            ...parent,
+            isExpanded: true,
+            isLoading: false,
+            loadedCount: childNodes.length,
+            ...(complete ? { childCount: childNodes.length, countPending: false } : {}),
+          },
           ...childNodes,
           ...current.slice(index + 1),
         ]);
@@ -122,7 +154,9 @@ export const useFlatTree = (): UseFlatTreeResult => {
   const loadMore = useCallback(
     async (nodeId: string) => {
       const node = nodesRef.current.find((entry) => entry.id === nodeId);
-      if (!node || node.loadedCount >= node.childCount) {
+      // While the count is pending we don't know the total, so always try the
+      // next page; otherwise stop once everything is loaded.
+      if (!node || (!node.countPending && node.loadedCount >= node.childCount)) {
         return;
       }
       setLoading(nodeId, true);
@@ -136,9 +170,17 @@ export const useFlatTree = (): UseFlatTreeResult => {
         }
         const insertAt = subtreeEnd(current, index, parent.depth);
         const childNodes = more.map((child) => toTreeNode(child, parent.depth + 1));
+        const loadedCount = parent.loadedCount + childNodes.length;
+        // A short page means the end — pin the exact count and clear pending.
+        const complete = childNodes.length < CHILD_PAGE_LIMIT;
         commit([
           ...current.slice(0, index),
-          { ...parent, isLoading: false, loadedCount: parent.loadedCount + childNodes.length },
+          {
+            ...parent,
+            isLoading: false,
+            loadedCount,
+            ...(complete ? { childCount: loadedCount, countPending: false } : {}),
+          },
           ...current.slice(index + 1, insertAt),
           ...childNodes,
           ...current.slice(insertAt),
@@ -203,5 +245,5 @@ export const useFlatTree = (): UseFlatTreeResult => {
     [collapse, expand],
   );
 
-  return { nodes, reset, toggle, loadMore, expandPath };
+  return { nodes, reset, patchRootNode, toggle, loadMore, expandPath };
 };

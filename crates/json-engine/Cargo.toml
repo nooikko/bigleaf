@@ -5,6 +5,7 @@ version.workspace = true
 license.workspace = true
 
 [dependencies]
+rayon = "1"
 memchr = "2"
 memmap2 = "0.9"
 regex = "1"

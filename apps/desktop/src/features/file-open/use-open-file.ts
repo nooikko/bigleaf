@@ -17,29 +17,37 @@ export interface UseOpenFileResult {
   indexProgress: number;
 }
 
-/** Drives the open-file flow: native picker -> engine open -> `onOpened`. */
-export const useOpenFile = (onOpened: (root: NodeSummary) => void): UseOpenFileResult => {
+/** Drives the open-file flow: native picker -> engine open -> `onOpened`.
+ * `onRootCount` backfills the root's child count when the index finishes. */
+export const useOpenFile = (
+  onOpened: (root: NodeSummary) => void,
+  onRootCount: (count: number) => void,
+): UseOpenFileResult => {
   const [fileName, setFileName] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isOpening, setIsOpening] = useState(false);
   const [indexState, setIndexState] = useState<IndexState>("idle");
   const [indexProgress, setIndexProgress] = useState(0);
 
-  const handleProgress = useCallback((event: IndexProgress) => {
-    switch (event.kind) {
-      case "indexing":
-        setIndexProgress(event.totalBytes > 0 ? event.bytesScanned / event.totalBytes : 0);
-        break;
-      case "indexComplete":
-        setIndexProgress(1);
-        setIndexState(event.isPartial ? "partial" : "ready");
-        break;
-      case "error":
-        setIndexState("error");
-        logger.error({ err: event.message }, "index build failed");
-        break;
-    }
-  }, []);
+  const handleProgress = useCallback(
+    (event: IndexProgress) => {
+      switch (event.kind) {
+        case "indexing":
+          setIndexProgress(event.totalBytes > 0 ? event.bytesScanned / event.totalBytes : 0);
+          break;
+        case "indexComplete":
+          setIndexProgress(1);
+          setIndexState(event.isPartial ? "partial" : "ready");
+          onRootCount(event.rootChildCount);
+          break;
+        case "error":
+          setIndexState("error");
+          logger.error({ err: event.message }, "index build failed");
+          break;
+      }
+    },
+    [onRootCount],
+  );
 
   const open = useCallback(async () => {
     setError(null);

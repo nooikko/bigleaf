@@ -14,7 +14,7 @@ const JSON_EXTENSIONS = ["json", "jsonl", "ndjson", "geojson"];
 /** Streamed by the backend while the structural index builds after open. */
 export type IndexProgress =
   | { kind: "indexing"; nodesScanned: number; bytesScanned: number; totalBytes: number }
-  | { kind: "indexComplete"; nodeCount: number; isPartial: boolean }
+  | { kind: "indexComplete"; nodeCount: number; isPartial: boolean; rootChildCount: number }
   | { kind: "error"; message: string };
 
 /** Opens the native file picker and returns the chosen path, if any. */

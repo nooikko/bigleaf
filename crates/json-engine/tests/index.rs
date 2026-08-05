@@ -1,4 +1,4 @@
-use json_engine::{NodeKind, NodeRef, StructuralIndex};
+use json_engine::{top_level_array_ranges, NodeKind, NodeRef, StructuralIndex};
 
 fn slice(buf: &[u8], node: NodeRef) -> &[u8] {
     &buf[node.offset as usize..(node.offset + node.len) as usize]
@@ -107,4 +107,67 @@ fn container_ranges_cover_full_extent() {
     assert_eq!(index.kind_at(2), NodeKind::Array);
     assert_eq!(slice(buf, index.node_ref(3)), b"1");
     assert_eq!(slice(buf, index.node_ref(5)), b"3");
+}
+
+/// Every node's observable state via the public API, for comparing two indices
+/// built different ways (offset, len, kind, key span, parent).
+type NodeSnapshot = (u64, u64, NodeKind, Option<(u64, u64)>, Option<usize>);
+
+fn snapshot(index: &StructuralIndex) -> Vec<NodeSnapshot> {
+    (0..index.node_count())
+        .map(|i| {
+            let node = index.node_ref(i);
+            let key = index.key_span(i).map(|k| (k.offset, k.len));
+            (
+                node.offset,
+                node.len,
+                index.kind_at(i),
+                key,
+                index.parent_of(i),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn parallel_build_matches_serial() {
+    // Mixed elements: objects, nested array/object, a bare number, a string
+    // element, an array element, and a string with structural characters inside.
+    let buf = br#"[{"a":1,"big":"x,}]y"},{"b":[2,3],"c":{"d":4}},42,"lone",[5,6,7]]"#;
+    // The buffer is tiny, so `build` takes the serial path — the reference.
+    let serial = StructuralIndex::build(buf, |_, _| {}).expect("serial");
+    let (start, end, ranges) = top_level_array_ranges(buf)
+        .expect("scan")
+        .expect("array root");
+    let parallel =
+        StructuralIndex::build_with_ranges(buf, start, end, &ranges, |_, _| {}).expect("parallel");
+
+    assert_eq!(ranges.len(), 5);
+    assert!(!serial.is_partial() && !parallel.is_partial());
+    assert_eq!(serial.node_count(), parallel.node_count());
+    assert_eq!(snapshot(&serial), snapshot(&parallel));
+}
+
+#[test]
+fn parallel_build_handles_edge_arrays() {
+    let cases: [&[u8]; 4] = [
+        b"[]",
+        b"[42]",
+        b"[[1],[2,3]]",
+        br#"[{"k":"a]b"},{"k":"c"}]"#,
+    ];
+    for buf in cases {
+        let serial = StructuralIndex::build(buf, |_, _| {}).expect("serial");
+        let (start, end, ranges) = top_level_array_ranges(buf)
+            .expect("scan")
+            .expect("array root");
+        let parallel = StructuralIndex::build_with_ranges(buf, start, end, &ranges, |_, _| {})
+            .expect("parallel");
+        assert_eq!(
+            snapshot(&serial),
+            snapshot(&parallel),
+            "mismatch for {:?}",
+            std::str::from_utf8(buf).unwrap()
+        );
+    }
 }

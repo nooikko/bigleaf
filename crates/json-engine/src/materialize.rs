@@ -4,7 +4,7 @@ use serde::de::{Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 
 use crate::error::{EngineError, Result};
 use crate::index::{NodeKind, NodeRef, NodeSummary};
-use crate::scan::{kind_of, ChildScanner};
+use crate::scan::{classify, kind_of, skip_ws, ChildScanner};
 
 const PREVIEW_MAX_CHARS: usize = 80;
 
@@ -58,6 +58,50 @@ pub fn get_children(
     Ok(out)
 }
 
+/// A root summary built **without scanning the document**, so the tree renders
+/// the instant a file opens. For the common non-empty array/object root this
+/// touches only the leading/trailing whitespace and the opening bracket: the
+/// child count is left unknown (`count_pending`) with a placeholder preview until
+/// the background index reports it. Empty containers, scalars, and empty
+/// documents fall back to an exact (still cheap) summary.
+pub fn root_shell(buffer: &[u8]) -> Result<NodeSummary> {
+    let start = skip_ws(buffer, 0);
+    let Some(&lead) = buffer.get(start) else {
+        return summarize(buffer, None, ""); // empty / whitespace-only document
+    };
+    let kind = classify(lead);
+    if matches!(kind, NodeKind::Object | NodeKind::Array) {
+        // Cheap emptiness peek: the first non-whitespace byte after the bracket.
+        let close = if kind == NodeKind::Object { b'}' } else { b']' };
+        if buffer.get(skip_ws(buffer, start + 1)) != Some(&close) {
+            // Trim trailing whitespace by bytes — no whole-document UTF-8 scan.
+            let mut end = buffer.len();
+            while end > start && buffer[end - 1].is_ascii_whitespace() {
+                end -= 1;
+            }
+            let placeholder = if kind == NodeKind::Object {
+                "{ … }"
+            } else {
+                "[ … ]"
+            };
+            return Ok(NodeSummary {
+                node: NodeRef {
+                    offset: start as u64,
+                    len: (end - start) as u64,
+                },
+                key: None,
+                kind,
+                child_count: 0,
+                preview: placeholder.to_string(),
+                label: None,
+                count_pending: true,
+            });
+        }
+    }
+    // Empty container / scalar root: exact, and cheap (the value is small).
+    summarize(buffer, None, std::str::from_utf8(buffer)?.trim())
+}
+
 /// Returns the raw JSON text of a node, used to display leaf/scalar values.
 pub fn get_value(buffer: &[u8], node: NodeRef) -> Result<String> {
     let slice = slice_of(buffer, node)?;
@@ -90,6 +134,7 @@ pub(crate) fn summarize(buffer: &[u8], key: Option<String>, text: &str) -> Resul
         child_count,
         preview,
         label: None,
+        count_pending: false,
     })
 }
 

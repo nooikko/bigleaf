@@ -23,6 +23,11 @@ impl FileSession {
         // of the underlying file is undefined behaviour; for a desktop viewer
         // opening a user-selected file, this is an accepted tradeoff.
         let mmap = unsafe { Mmap::map(&file)? };
+        // Hint sequential access so the kernel reads ahead aggressively for the
+        // initial full-file scans (root count + index build). Best-effort, Unix
+        // only; failure or unsupported platforms simply forgo the hint.
+        #[cfg(unix)]
+        let _ = mmap.advise(memmap2::Advice::Sequential);
         Ok(Self { mmap })
     }
 

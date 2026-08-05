@@ -19,7 +19,13 @@ interface JsonTreeProps {
 
 type VirtualRow =
   | { kind: "node"; node: TreeNode }
-  | { kind: "load-more"; parentId: string; depth: number; remaining: number; isLoading: boolean };
+  | {
+      kind: "load-more";
+      parentId: string;
+      depth: number;
+      remaining: number | null;
+      isLoading: boolean;
+    };
 
 const ROW_HEIGHT = 24;
 
@@ -40,7 +46,7 @@ const buildRows = (nodes: TreeNode[]): VirtualRow[] => {
         kind: "load-more",
         parentId: top.id,
         depth: top.depth + 1,
-        remaining: top.childCount - top.loadedCount,
+        remaining: top.countPending ? null : top.childCount - top.loadedCount,
         isLoading: top.isLoading,
       });
     }
@@ -49,7 +55,7 @@ const buildRows = (nodes: TreeNode[]): VirtualRow[] => {
   for (const node of nodes) {
     flush(node.depth);
     rows.push({ kind: "node", node });
-    if (node.isExpanded && node.loadedCount < node.childCount) {
+    if (node.isExpanded && (node.countPending || node.loadedCount < node.childCount)) {
       pending.push(node);
     }
   }

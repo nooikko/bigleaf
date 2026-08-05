@@ -18,6 +18,8 @@ export interface NodeSummary {
   preview: string;
   /** Primary-display-key value for object records, when configured. */
   label: string | null;
+  /** True when `childCount` is not yet known (deferred to the background index). */
+  countPending: boolean;
 }
 
 /** A node as tracked in the flattened, virtualized tree view. */
@@ -35,6 +37,8 @@ export interface TreeNode {
   /** How many of `childCount` children are currently spliced into the view. */
   loadedCount: number;
   label: string | null;
+  /** True while the exact `childCount` is still being computed by the index. */
+  countPending: boolean;
 }
 
 export type SearchScope = "keys" | "values" | "both";

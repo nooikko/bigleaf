@@ -1,7 +1,8 @@
 interface LoadMoreRowProps {
   parentId: string;
   depth: number;
-  remaining: number;
+  /** Children left to load, or `null` when the count is still pending. */
+  remaining: number | null;
   isLoading: boolean;
   onLoadMore: (nodeId: string) => void;
 }
@@ -23,6 +24,10 @@ export const LoadMoreRow = ({
     className="flex h-6 w-full items-center px-2 text-left font-mono text-xs text-muted-foreground italic hover:bg-accent"
     style={{ paddingLeft: `${depth * INDENT_PX + 8}px` }}
   >
-    {isLoading ? "Loading…" : `Load ${remaining.toLocaleString()} more…`}
+    {isLoading
+      ? "Loading…"
+      : remaining === null
+        ? "Load more…"
+        : `Load ${remaining.toLocaleString()} more…`}
   </button>
 );

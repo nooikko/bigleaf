@@ -17,8 +17,13 @@ pub enum ProgressEvent {
     },
     /// The index finished; search is now available. `is_partial` is true if the
     /// node cap (or the 4 GiB offset limit) stopped indexing early.
+    /// `root_child_count` backfills the count the open path deferred.
     #[serde(rename_all = "camelCase")]
-    IndexComplete { node_count: u32, is_partial: bool },
+    IndexComplete {
+        node_count: u32,
+        is_partial: bool,
+        root_child_count: u64,
+    },
     /// The index build failed; search stays unavailable.
     Error { message: String },
 }
@@ -32,9 +37,11 @@ mod tests {
         let json = serde_json::to_string(&ProgressEvent::IndexComplete {
             node_count: 5,
             is_partial: false,
+            root_child_count: 1517,
         })
         .expect("serialize");
         assert!(json.contains(r#""kind":"indexComplete""#), "{json}");
+        assert!(json.contains(r#""rootChildCount":1517"#), "{json}");
         assert!(json.contains(r#""nodeCount":5"#), "{json}");
         assert!(json.contains(r#""isPartial":false"#), "{json}");
     }

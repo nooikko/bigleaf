@@ -37,7 +37,10 @@ pub async fn open_file(
     channel: Channel<ProgressEvent>,
 ) -> Result<NodeSummary, String> {
     let session = Arc::new(FileSession::open(&path).map_err(|e| e.to_string())?);
-    let root = session.root().map_err(|e| e.to_string())?;
+    // Return a root shell immediately, with no document scan, so the tree renders
+    // at once. The exact child count is deferred — the background build reports it
+    // (and the element ranges that drive the parallel build) from a single scan.
+    let root = json_engine::root_shell(session.buffer()).map_err(|e| e.to_string())?;
     let config = config::load(&app, Path::new(&path)).unwrap_or_default();
     {
         let state = app.state::<AppState>();
@@ -51,28 +54,39 @@ pub async fn open_file(
 }
 
 /// Builds the index off the main thread (CPU-bound) and stores it on the shared
-/// state when done, emitting progress and a terminal event over `channel`.
+/// state when done, emitting progress and a terminal event over `channel`. The
+/// terminal event carries the root's exact child count (which the open path
+/// deferred). An array root is scanned once here for its element ranges and built
+/// in parallel; other roots use the serial build.
 fn spawn_index_build(app: AppHandle, session: Arc<FileSession>, channel: Channel<ProgressEvent>) {
     tauri::async_runtime::spawn_blocking(move || {
         let buffer = session.buffer();
         let total_bytes = buffer.len() as u64;
-        let built = StructuralIndex::build(buffer, |nodes_scanned, bytes_scanned| {
+        let on_progress = |nodes_scanned: u32, bytes_scanned: u64| {
             let _ = channel.send(ProgressEvent::Indexing {
                 nodes_scanned,
                 bytes_scanned,
                 total_bytes,
             });
-        });
+        };
+        let built = match json_engine::top_level_array_ranges(buffer) {
+            Ok(Some((start, end, ranges))) => {
+                StructuralIndex::build_with_ranges(buffer, start, end, &ranges, on_progress)
+            }
+            _ => StructuralIndex::build(buffer, on_progress),
+        };
         match built {
             Ok(index) => {
                 let node_count = index.node_count() as u32;
                 let is_partial = index.is_partial();
+                let root_child_count = index.root_child_count();
                 if let Ok(mut guard) = app.state::<AppState>().index.write() {
                     *guard = Some(Arc::new(index));
                 }
                 let _ = channel.send(ProgressEvent::IndexComplete {
                     node_count,
                     is_partial,
+                    root_child_count,
                 });
             }
             Err(error) => {
