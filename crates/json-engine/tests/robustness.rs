@@ -70,3 +70,41 @@ fn a_mismatched_index_and_buffer_do_not_panic() {
     let hits = search(small, &index, &query("v", SearchScope::Both)).expect("search must not fail");
     assert!(hits.is_empty(), "out-of-range nodes should be skipped");
 }
+
+#[test]
+fn get_value_refuses_an_oversized_node() {
+    // Bounded so one call cannot pull the whole document into a String and
+    // across IPC. It errors rather than truncating: a silently shortened value
+    // is worse than none, because the caller copies it expecting all of it.
+    let small = br#"{"a":1}"#;
+    let node = NodeRef {
+        offset: 0,
+        len: small.len() as u64,
+    };
+    assert!(get_value(small, node).is_ok());
+
+    // Past the ceiling: a single string value larger than the limit.
+    let big = format!(r#""{}""#, "x".repeat(33 * 1024 * 1024));
+    let buf = big.as_bytes();
+    let whole = NodeRef {
+        offset: 0,
+        len: buf.len() as u64,
+    };
+    match get_value(buf, whole) {
+        Err(EngineError::ValueTooLarge { size, limit }) => {
+            assert_eq!(size, buf.len());
+            assert!(size > limit);
+        }
+        other => panic!("expected ValueTooLarge, got {:?}", other.map(|v| v.len())),
+    }
+
+    // An out-of-range node is still rejected as such.
+    let outside = NodeRef {
+        offset: 0,
+        len: 64 * 1024 * 1024,
+    };
+    assert!(matches!(
+        get_value(small, outside),
+        Err(EngineError::InvalidNode)
+    ));
+}

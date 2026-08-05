@@ -15,6 +15,8 @@ pub enum EngineError {
     InvalidNode,
     #[error("the file is empty")]
     EmptyDocument,
+    #[error("value is too large to return ({size} bytes, limit {limit})")]
+    ValueTooLarge { size: usize, limit: usize },
     #[error(
         "the file contains more than one JSON document (newline-delimited JSON \
          is not supported yet); only the first would be shown, so it was not opened"

@@ -137,9 +137,26 @@ pub fn root_shell(buffer: &[u8]) -> Result<NodeSummary> {
     summarize(buffer, None, std::str::from_utf8(buffer)?.trim())
 }
 
+/// Ceiling on a single materialized value, in bytes.
+///
+/// [`get_value`] copies the node's whole text into an owned `String` that then
+/// crosses the IPC boundary, so an unbounded call on a large container would
+/// mean holding the document twice over. Generous enough for any value a person
+/// would copy, small enough that no single call can exhaust memory.
+const VALUE_SIZE_LIMIT: usize = 32 * 1024 * 1024;
+
 /// Returns the raw JSON text of a node, used to display leaf/scalar values.
+///
+/// Errors rather than truncating: a silently shortened value would be worse
+/// than none, because the caller copies it expecting the whole thing.
 pub fn get_value(buffer: &[u8], node: NodeRef) -> Result<String> {
     let slice = slice_of(buffer, node)?;
+    if slice.len() > VALUE_SIZE_LIMIT {
+        return Err(EngineError::ValueTooLarge {
+            size: slice.len(),
+            limit: VALUE_SIZE_LIMIT,
+        });
+    }
     Ok(std::str::from_utf8(slice)?.trim().to_string())
 }
 
