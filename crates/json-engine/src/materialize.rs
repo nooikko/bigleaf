@@ -296,8 +296,14 @@ fn render_child_inline(value_bytes: &[u8], key: Option<&str>) -> String {
 fn render_value_short(value_bytes: &[u8]) -> String {
     match kind_of(value_bytes) {
         NodeKind::String => {
-            let decoded: String =
-                serde_json::from_slice::<String>(value_bytes).unwrap_or_else(|_| String::new());
+            // A value that fails to decode is malformed, not empty. Falling
+            // back to the raw bytes shows the user what is actually in the
+            // file; rendering `""` would claim it holds an empty string.
+            let decoded = serde_json::from_slice::<String>(value_bytes).unwrap_or_else(|_| {
+                String::from_utf8_lossy(value_bytes)
+                    .trim_matches('"')
+                    .to_string()
+            });
             let clipped = clip_chars(&decoded, INLINE_PREVIEW_VALUE_CHARS);
             format!("\"{}\"", clipped)
         }
