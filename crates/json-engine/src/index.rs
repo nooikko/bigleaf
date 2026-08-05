@@ -54,6 +54,18 @@ const DEFAULT_NODE_CAP: u32 = 30_000_000;
 
 const NO_PARENT: u32 = u32::MAX;
 
+/// Narrows a byte position into the index's 32-bit offset space, or `None` when
+/// it does not fit.
+///
+/// Node addresses are stored as `u32` to keep the columns compact, which caps
+/// what the index can describe at 4 GiB. Past that the index is marked partial —
+/// navigation still works on the whole file through the scanner, which uses
+/// `u64` byte ranges. Every conversion goes through here so no path can quietly
+/// truncate an address into one that points at the wrong bytes.
+fn fits_offsets(position: usize) -> Option<u32> {
+    u32::try_from(position).ok()
+}
+
 /// How often (in nodes) to invoke the progress callback during a build.
 const PROGRESS_INTERVAL: usize = 50_000;
 
@@ -119,8 +131,21 @@ impl StructuralIndex {
         let total = 1 + subs.iter().map(StructuralIndex::node_count).sum::<usize>();
         let mut index = Self::default();
         index.reserve(total.min(DEFAULT_NODE_CAP as usize + 1));
+        // The root itself must be addressable before anything can hang off it.
+        if fits_offsets(array_start).is_none() {
+            index.partial = true;
+            on_progress(0, buffer.len() as u64);
+            return Ok(index);
+        }
         // Global root (slot 0): the whole array.
-        index.push(array_start, array_end, None, NodeKind::Array, NO_PARENT);
+        index.push(
+            array_start,
+            array_end.min(u32::MAX as usize),
+            None,
+            NodeKind::Array,
+            NO_PARENT,
+        );
+        index.partial |= array_end > u32::MAX as usize;
 
         let mut base = 1u32; // global slot where the current element's nodes start
         let mut reported = 0usize;
@@ -130,8 +155,15 @@ impl StructuralIndex {
                 index.partial = true;
                 break;
             }
+            // Everything in this element must be addressable in the 32-bit
+            // offset space. The serial build stops at the same boundary and
+            // reports `partial`; without this the rebase below would silently
+            // truncate, producing offsets that point at the wrong bytes.
+            let (Some(s), Some(_)) = (fits_offsets(s), fits_offsets(e)) else {
+                index.partial = true;
+                break;
+            };
             index.partial |= sub.partial;
-            let s = s as u32;
             // Rebase: offsets/key-offsets become absolute (+s); parents become
             // global (+base), and each element's local root (NO_PARENT) re-parents
             // to the global array root (slot 0).
@@ -214,7 +246,14 @@ impl StructuralIndex {
                 None => return Err(EngineError::InvalidNode), // unterminated container
                 Some(&b) if b == close => {
                     let p = parent as usize;
-                    index.lengths[p] = (pos + 1 - index.offsets[p] as usize) as u32;
+                    // A container ending past the 32-bit space cannot record its
+                    // true length; clamp and mark partial rather than truncate
+                    // into a length that points somewhere else entirely.
+                    let extent = pos + 1 - index.offsets[p] as usize;
+                    index.lengths[p] = fits_offsets(extent).unwrap_or_else(|| {
+                        index.partial = true;
+                        u32::MAX
+                    });
                     stack.pop();
                     pos += 1;
                     continue;
