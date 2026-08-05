@@ -79,13 +79,7 @@ pub fn get_children(
             skipped += 1;
             continue;
         }
-        let mut summary = summarize_with_options(buffer, key, text, options)?;
-        if let Some(display_key) = options.display_key {
-            if summary.kind == NodeKind::Object {
-                summary.label = extract_label(text, display_key);
-            }
-        }
-        out.push(summary);
+        out.push(summarize_with_options(buffer, key, text, options)?);
     }
     Ok(out)
 }
@@ -159,10 +153,9 @@ pub(crate) fn summarize_with_options(
     options: &RenderOptions<'_>,
 ) -> Result<NodeSummary> {
     let kind = kind_of(text.as_bytes());
-    let (child_count, preview) = match kind {
-        NodeKind::Object => container_preview(text.as_bytes(), kind, options)?,
-        NodeKind::Array => container_preview(text.as_bytes(), kind, options)?,
-        _ => (0, preview_scalar(text)),
+    let (child_count, preview, label) = match kind {
+        NodeKind::Object | NodeKind::Array => container_preview(text.as_bytes(), kind, options)?,
+        _ => (0, preview_scalar(text), None),
     };
 
     Ok(NodeSummary {
@@ -174,7 +167,7 @@ pub(crate) fn summarize_with_options(
         kind,
         child_count,
         preview,
-        label: None,
+        label,
         count_pending: false,
     })
 }
@@ -189,12 +182,20 @@ fn container_preview(
     bytes: &[u8],
     kind: NodeKind,
     options: &RenderOptions<'_>,
-) -> Result<(u64, String)> {
+) -> Result<(u64, String, Option<String>)> {
     let (open, close, item_word) = match kind {
         NodeKind::Object => ('{', '}', "key"),
         NodeKind::Array => ('[', ']', "item"),
         _ => return Err(EngineError::InvalidNode),
     };
+    // The display-key label is picked up during this same walk. It used to be a
+    // second full scan of the object (`extract_label`), so every record was
+    // walked twice whenever a primary display key was configured.
+    let display_key = match kind {
+        NodeKind::Object => options.display_key,
+        _ => None,
+    };
+    let mut label: Option<String> = None;
 
     // Walk once: count post-filter children, and either remember keyed entries
     // for a preview_fields lookup (objects with config) or eagerly inline up to
@@ -211,13 +212,20 @@ fn container_preview(
             Some((ks, ke)) => Some(decode_key(&bytes[ks..ke])?),
             None => None,
         };
+        let value_bytes = &bytes[child.start..child.end];
+        // Captured before the hidden-field filter: hiding a key removes it from
+        // the child list, but it can still be the record's label.
+        if let (Some(wanted), Some(k)) = (display_key, key_text.as_deref()) {
+            if label.is_none() && k == wanted {
+                label = label_for_value(value_bytes);
+            }
+        }
         if let Some(k) = key_text.as_deref() {
             if options.hidden_fields.iter().any(|h| h == k) {
                 continue;
             }
         }
         count += 1;
-        let value_bytes = &bytes[child.start..child.end];
 
         if use_preview_fields {
             if let Some(k) = key_text {
@@ -254,7 +262,7 @@ fn container_preview(
     }
 
     if count == 0 {
-        return Ok((0, format!("{}{}", open, close)));
+        return Ok((0, format!("{}{}", open, close), label));
     }
 
     let remaining = (count as usize).saturating_sub(inlined.len());
@@ -268,7 +276,7 @@ fn container_preview(
             body.push('s');
         }
     }
-    Ok((count, format!("{} {} {}", open, body, close)))
+    Ok((count, format!("{} {} {}", open, body, close), label))
 }
 
 /// Renders one child of a container in the inline preview. Object members are
@@ -310,29 +318,6 @@ fn clip_chars(text: &str, max: usize) -> String {
         format!("{}…", prefix)
     } else {
         prefix
-    }
-}
-
-/// Finds `key` within the object JSON `object_text` and renders its scalar
-/// value as a short display label. Returns `None` if the key is absent or its
-/// value is a container (objects/arrays don't make useful record labels).
-fn extract_label(object_text: &str, key: &str) -> Option<String> {
-    let bytes = object_text.as_bytes();
-    let mut members = ChildScanner::new(bytes, NodeKind::Object).ok()?;
-    loop {
-        let member = match members.next_child() {
-            Ok(Some(member)) => member,
-            _ => return None,
-        };
-        let Some((start, end)) = member.key else {
-            continue;
-        };
-        let Ok(member_key) = decode_key(&bytes[start..end]) else {
-            continue;
-        };
-        if member_key == key {
-            return label_for_value(&bytes[member.start..member.end]);
-        }
     }
 }
 
