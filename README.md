@@ -14,8 +14,11 @@ structural index built at open for search:
 - The Rust engine (`crates/json-engine`) memory-maps the file (`memmap2`) — only
   OS-paged bytes are resident, never a full in-memory parse.
 - A node's identity is its **byte range** (`offset`+`len`) in the mapping. `get_children`
-  re-slices the mapping and structurally scans exactly one level on demand, returning small
-  summaries — so the DOM and IPC payloads stay tiny regardless of document size.
+  re-slices the mapping and structurally scans exactly one level on demand, returning a
+  paged set of child summaries — so the DOM and IPC payloads stay proportional to the
+  visible page (one level, ≤1000 children), never the whole document. Containers summarize
+  to `{ N keys }`; scalar leaves carry their **full** value so long text is shown without
+  truncation (a high safety ceiling guards only against pathological multi-MB blobs).
 - On open, a background thread builds a compact **columnar structural index** (≈20 B/node:
   offset, length, key span, kind, parent), streaming progress to the UI over a Tauri
   `Channel`. Search runs over it with SIMD substring (`memchr::memmem`) or `regex`, matching
