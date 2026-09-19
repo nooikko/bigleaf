@@ -173,7 +173,7 @@ fn unquote(raw: &[u8]) -> &[u8] {
 /// previous fallback for case-insensitive plain text compiled it as a regex,
 /// which paid the regex DFA cost on every byte of every node.
 enum Matcher {
-    Plain(memmem::Finder<'static>),
+    Plain(Box<memmem::Finder<'static>>),
     PlainCi { ac: AhoCorasick, needle_len: usize },
     Regex(regex::bytes::Regex),
 }
@@ -181,9 +181,9 @@ enum Matcher {
 impl Matcher {
     fn new(query: &SearchQuery) -> Result<Self> {
         match query.mode {
-            SearchMode::Plain if query.case_sensitive => Ok(Self::Plain(
+            SearchMode::Plain if query.case_sensitive => Ok(Self::Plain(Box::new(
                 memmem::Finder::new(query.pattern.as_bytes()).into_owned(),
-            )),
+            ))),
             SearchMode::Plain => {
                 // LeftmostFirst + non-overlapping iter so adjacent matches don't
                 // overlap, matching the case-sensitive memmem branch's semantics.

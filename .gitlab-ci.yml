@@ -1,0 +1,56 @@
+workflow:
+  auto_cancel:
+    on_new_commit: interruptible
+  rules:
+    - if: '$CI_COMMIT_BRANCH =~ /^stash\// || $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^stash\//'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"'
+
+stages: [check]
+default:
+  tags: [homelab-general]
+  interruptible: true
+  timeout: 30 minutes
+
+.node:
+  image: node:22.22.2-bookworm@sha256:62e4daa6819762bbd3072af77cc282ab72c631c4aed30dd7980192babaf385b3
+  before_script:
+    - corepack enable
+    - corepack prepare pnpm@10.26.2 --activate
+    - pnpm config set store-dir .pnpm-store
+  cache:
+    key:
+      files: [pnpm-lock.yaml]
+    paths: [.pnpm-store/]
+
+web:
+  extends: .node
+  stage: check
+  script:
+    - pnpm install --frozen-lockfile
+    - pnpm lint
+    - pnpm typecheck
+    - pnpm test
+    - pnpm build
+
+rust:
+  stage: check
+  image: rust:bookworm@sha256:93ce27a88655056a51dbdd8f5f2d7ddc071c7b0070fb288a37b5a285fc83971e
+  timeout: 1 hour
+  variables:
+    CARGO_HOME: $CI_PROJECT_DIR/.cargo
+    CARGO_BUILD_JOBS: '2'
+  cache:
+    key:
+      files: [Cargo.lock]
+      prefix: rust-bookworm
+    paths: [.cargo/registry/, .cargo/git/, target/]
+  before_script:
+    - apt-get update
+    - apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev
+    - rustup component add rustfmt clippy
+  script:
+    - cargo fmt --all -- --check
+    - cargo clippy --workspace --all-targets --locked -- -D warnings
+    - cargo test --workspace --locked
