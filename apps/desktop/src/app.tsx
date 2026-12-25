@@ -24,6 +24,11 @@ const containerPreview = (kind: NodeSummary["kind"], count: number): string => {
 
 const FOCUS_PULSE_MS = 480;
 
+/** Time for a revealed row to expand and be measured before its match is checked. */
+const REVEAL_SETTLE_MS = 80;
+/** Height of the header and breadcrumb, which cover the top of the window. */
+const REVEAL_MARGIN_PX = 64;
+
 // Room for the macOS traffic lights, which overlay the content area. Windows
 // and Linux draw their controls in their own title bar, so the gap there would
 // just be dead space at the wrong end of the header.
@@ -96,6 +101,7 @@ export const App = () => {
   const { theme, toggle: toggleTheme } = useTheme();
 
   const [panelOpen, setPanelOpen] = useState(false);
+  const [revealed, setRevealed] = useState<{ id: string } | null>(null);
   const [focusPulseId, setFocusPulseId] = useState<string | null>(null);
   const treeRef = useRef<JsonTreeHandle>(null);
   const searchRef = useRef<SearchBarHandle>(null);
@@ -251,22 +257,35 @@ export const App = () => {
   }, [open, hasContent, indexReady, nodes, selectedId, toggle, handleCopy]);
 
   // Reveal the current match: expand its ancestor path, scroll, and pulse.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a repeated request for the same match must run again
   useEffect(() => {
     if (!currentHit) return;
     let cancelled = false;
     void (async () => {
       const index = await expandPath([...currentHit.ancestorPath, currentHit.node]);
       if (cancelled || index < 0) return;
-      const targetId = String(currentHit.node.offset);
-      requestAnimationFrame(() => {
-        treeRef.current?.scrollToNode(targetId);
-        triggerPulse(targetId);
-      });
+      setRevealed({ id: String(currentHit.node.offset) });
     })();
     return () => {
       cancelled = true;
     };
-  }, [currentHit, expandPath, triggerPulse]);
+  }, [currentHit, search.revealRequest, expandPath]);
+
+  // Runs once the rows `expandPath` loaded are rendered, so the target exists.
+  useEffect(() => {
+    if (!revealed) return;
+    treeRef.current?.scrollToNode(revealed.id);
+    triggerPulse(revealed.id);
+    // Centring a tall row can still leave its match off screen.
+    const timer = window.setTimeout(() => {
+      const mark = document.querySelector(`[data-node-id="${revealed.id}"] mark`);
+      const box = mark?.getBoundingClientRect();
+      if (box && (box.top < REVEAL_MARGIN_PX || box.bottom > window.innerHeight)) {
+        mark?.scrollIntoView({ block: "center" });
+      }
+    }, REVEAL_SETTLE_MS);
+    return () => window.clearTimeout(timer);
+  }, [revealed, triggerPulse]);
 
   const hitMap = useMemo(() => {
     const map = new Map<string, HitInfo>();
@@ -414,7 +433,7 @@ export const App = () => {
         <SessionPanel
           key={documentId}
           onClose={() => setPanelOpen(false)}
-          onApplied={() => void refreshAndPreservePlace()}
+          onApplied={() => void refreshAndPreservePlace().then(search.rerun)}
         />
       )}
     </div>

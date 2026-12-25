@@ -23,6 +23,11 @@ export interface UseSearchResult {
   goPrev: () => void;
   setCurrentIndex: (value: number) => void;
   clear: () => void;
+  /** Runs the current query again, staying on the same match if it survives. */
+  rerun: () => void;
+  /** Changes each time the user asks to be taken to a match, including the one
+   * they are already on. */
+  revealRequest: number;
 }
 
 /**
@@ -39,7 +44,13 @@ export const useSearch = (enabled: boolean): UseSearchResult => {
   const [isSearching, setIsSearching] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const [revision, setRevision] = useState(0);
+  const [revealRequest, setRevealRequest] = useState(0);
+
   const requestId = useRef(0);
+  const currentOffsetRef = useRef<number | null>(null);
+  currentOffsetRef.current = hits[currentIndex]?.node.offset ?? null;
+  const lastRevisionRef = useRef(revision);
 
   useEffect(() => {
     if (!enabled || query.length === 0) {
@@ -52,6 +63,8 @@ export const useSearch = (enabled: boolean): UseSearchResult => {
     }
     requestId.current += 1;
     const id = requestId.current;
+    const keepOffset = lastRevisionRef.current === revision ? null : currentOffsetRef.current;
+    lastRevisionRef.current = revision;
     setIsSearching(true);
     const timer = setTimeout(() => {
       searchFile({
@@ -65,8 +78,9 @@ export const useSearch = (enabled: boolean): UseSearchResult => {
           if (id !== requestId.current) {
             return;
           }
+          const kept = results.findIndex((hit) => hit.node.offset === keepOffset);
           setHits(results);
-          setCurrentIndex(0);
+          setCurrentIndex(Math.max(0, kept));
           setError(null);
         })
         .catch((cause: unknown) => {
@@ -83,23 +97,27 @@ export const useSearch = (enabled: boolean): UseSearchResult => {
         });
     }, DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [enabled, query, scope, isRegex, caseSensitive]);
+  }, [enabled, query, scope, isRegex, caseSensitive, revision]);
 
   const goNext = useCallback(() => {
     setCurrentIndex((i) => (hits.length === 0 ? 0 : (i + 1) % hits.length));
+    setRevealRequest((n) => n + 1);
   }, [hits.length]);
 
   const goPrev = useCallback(() => {
     setCurrentIndex((i) => (hits.length === 0 ? 0 : (i - 1 + hits.length) % hits.length));
+    setRevealRequest((n) => n + 1);
   }, [hits.length]);
 
   const clear = useCallback(() => setQuery(""), []);
+  const rerun = useCallback(() => setRevision((n) => n + 1), []);
 
   const setCurrent = useCallback(
     (value: number) => {
       if (hits.length === 0) return;
       const clamped = Math.max(0, Math.min(hits.length - 1, value));
       setCurrentIndex(clamped);
+      setRevealRequest((n) => n + 1);
     },
     [hits.length],
   );
@@ -122,5 +140,7 @@ export const useSearch = (enabled: boolean): UseSearchResult => {
     goPrev,
     setCurrentIndex: setCurrent,
     clear,
+    rerun,
+    revealRequest,
   };
 };

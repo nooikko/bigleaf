@@ -69,7 +69,17 @@ const NavButton = ({ disabled, onClick, title, children }: NavButtonProps) => (
 /** Header search pill: one bordered container holding the input, mode chips,
  * match counter, and prev/next nav. Cmd+F focuses the input via `ref.focus()`. */
 export const SearchBar = ({ search, disabled, ref }: SearchBarProps) => {
-  const { query, scope, isRegex, caseSensitive, hits, currentIndex, error, truncated } = search;
+  const {
+    query,
+    scope,
+    isRegex,
+    caseSensitive,
+    hits,
+    currentIndex,
+    isSearching,
+    error,
+    truncated,
+  } = search;
   const inputRef = useRef<HTMLInputElement>(null);
 
   useImperativeHandle(
@@ -88,7 +98,9 @@ export const SearchBar = ({ search, disabled, ref }: SearchBarProps) => {
       ? ""
       : hasHits
         ? `${currentIndex + 1}/${hits.length}${truncated ? "+" : ""}`
-        : "0/0";
+        : isSearching
+          ? "…"
+          : "0/0";
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "Enter") {
@@ -174,10 +186,14 @@ export const SearchBar = ({ search, disabled, ref }: SearchBarProps) => {
       </div>
       <span className="h-4 w-px shrink-0 bg-border/70" />
       <span
-        className="min-w-10 shrink-0 text-right font-mono text-[10px] text-muted-foreground tabular-nums"
+        role="status"
+        className={cn(
+          "min-w-10 shrink-0 text-right font-mono text-[10px] tabular-nums",
+          error ? "text-destructive" : "text-muted-foreground",
+        )}
         title={error ?? undefined}
       >
-        {error ? "err" : counter}
+        {error ? (isRegex ? "invalid regex" : "search failed") : counter}
       </span>
       <NavButton
         disabled={disabled || !hasHits}

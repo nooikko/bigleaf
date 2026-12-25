@@ -1,6 +1,6 @@
 import { cn } from "@nok/ui/lib/utils";
 import { ChevronDown, ChevronRight } from "lucide-react";
-import { type CSSProperties, useState } from "react";
+import { type CSSProperties, useEffect, useState } from "react";
 import { HighlightedText } from "@/features/search/highlighted-text";
 import type { HitInfo, TreeNode } from "./types";
 import { isExpandable } from "./use-flat-tree";
@@ -78,6 +78,11 @@ export const TreeRow = ({
     node.label === null &&
     (valueText.length > LONG_STRING_THRESHOLD || valueText.includes("\n"));
   const [stringExpanded, setStringExpanded] = useState(false);
+  // The match may sit below the clamped lines, where stepping to it shows nothing.
+  const holdsCurrentMatch = hitInfo?.isCurrent === true && hitInfo.previewSpans.length > 0;
+  useEffect(() => {
+    if (holdsCurrentMatch) setStringExpanded(true);
+  }, [holdsCurrentMatch]);
 
   const handleClick = (event: React.MouseEvent<HTMLDivElement>) => {
     onSelect(node.id);
