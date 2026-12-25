@@ -51,7 +51,7 @@ installing, use `pnpm dev`.
 
 - [How it works](docs/architecture.md) and [performance measurements](docs/performance.md)
 - [Report a bug or request a feature](https://github.com/nooikko/nok-json-viewer/issues/new/choose)
-- [Contribute](CONTRIBUTING.md), following the [code of conduct](CODE_OF_CONDUCT.md)
+- [Contribute](CONTRIBUTING.md)
 - [Report a security problem privately](SECURITY.md)
 
 Maintained by [@nooikko](https://github.com/nooikko). Released under the [MIT License](LICENSE).

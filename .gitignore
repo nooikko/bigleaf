@@ -32,3 +32,9 @@ apps/desktop/src-tauri/gen/
 
 # Test fixtures (large generated JSON)
 *.fixture.big.json
+
+# Local agent configuration
+.claude/
+.agents/
+.codex/
+AGENTS.md

@@ -50,5 +50,4 @@ CI runs the checks above and builds the frontend. All of it has to pass before a
 [Open an issue](https://github.com/nooikko/nok-json-viewer/issues/new/choose). Report security
 problems [privately](SECURITY.md) instead.
 
-By taking part you agree to the [code of conduct](CODE_OF_CONDUCT.md). Contributions are
-released under the [MIT License](LICENSE).
+Contributions are released under the [MIT License](LICENSE).
