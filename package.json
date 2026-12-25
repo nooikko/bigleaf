@@ -1,12 +1,11 @@
 {
-  "name": "nok-json-viewer",
-  "version": "0.0.0",
+  "name": "bigleaf",
   "private": true,
   "license": "MIT",
   "type": "module",
   "packageManager": "pnpm@10.26.2",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.12"
   },
   "scripts": {
     "dev": "turbo run dev",
@@ -20,14 +19,15 @@
     "lint:rust": "cargo clippy --workspace --all-targets -- -D warnings",
     "fmt:rust": "cargo fmt --all",
     "test:rust": "cargo test --workspace",
-    "tauri": "pnpm --filter @nok/desktop tauri",
-    "tauri:dev": "pnpm --filter @nok/desktop dev",
-    "tauri:build": "pnpm --filter @nok/desktop build:app",
-    "test": "turbo run test"
+    "tauri": "pnpm --filter @bigleaf/desktop tauri",
+    "tauri:dev": "pnpm --filter @bigleaf/desktop dev",
+    "tauri:build": "pnpm --filter @bigleaf/desktop build:app",
+    "test": "turbo run test",
+    "licenses:generate": "node scripts/third-party-licenses.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "2.4.15",
     "turbo": "2.9.14",
-    "typescript": "6.0.3"
+    "typescript": "7.1.2"
   }
 }

@@ -1,4 +1,4 @@
 {
-  "extends": "@nok/typescript-config/base.json",
+  "extends": "@bigleaf/typescript-config/base.json",
   "include": ["src"]
 }

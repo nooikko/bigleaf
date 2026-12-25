@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 
 export type Theme = "light" | "dark";
 
-const STORAGE_KEY = "nok.theme";
+const STORAGE_KEY = "bigleaf.theme";
 
 const readStored = (): Theme | null => {
   try {

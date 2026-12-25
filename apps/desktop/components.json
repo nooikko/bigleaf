@@ -12,8 +12,8 @@
   "iconLibrary": "lucide",
   "aliases": {
     "components": "@/components",
-    "utils": "@nok/ui/lib/utils",
-    "ui": "@nok/ui/components",
+    "utils": "@bigleaf/ui/lib/utils",
+    "ui": "@bigleaf/ui/components",
     "hooks": "@/hooks",
     "lib": "@/lib"
   }

@@ -1,4 +1,4 @@
-const STORAGE_KEY = "nok.recent-files";
+const STORAGE_KEY = "bigleaf.recent-files";
 const MAX_ENTRIES = 8;
 
 export interface RecentFile {

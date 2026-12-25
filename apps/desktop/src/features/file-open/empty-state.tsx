@@ -1,4 +1,4 @@
-import { cn } from "@nok/ui/lib/utils";
+import { cn } from "@bigleaf/ui/lib/utils";
 import { ArrowUpRight, FileJson, Upload } from "lucide-react";
 import { useEffect, useState } from "react";
 import { shortcutLabel } from "@/lib/platform";

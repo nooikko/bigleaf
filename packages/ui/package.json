@@ -1,6 +1,5 @@
 {
-  "name": "@nok/ui",
-  "version": "0.0.0",
+  "name": "@bigleaf/ui",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -15,7 +14,6 @@
   "dependencies": {
     "@fontsource-variable/fraunces": "^5.3.2",
     "@fontsource-variable/jetbrains-mono": "^5.3.1",
-    "@radix-ui/react-separator": "^1.2.4",
     "@radix-ui/react-slot": "^1.5.4",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
@@ -29,12 +27,12 @@
     "react-dom": "^19.0.0"
   },
   "devDependencies": {
-    "@nok/typescript-config": "workspace:*",
+    "@bigleaf/typescript-config": "workspace:*",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "tailwindcss": "^4.3.5",
-    "typescript": "6.0.3"
+    "typescript": "7.1.2"
   }
 }

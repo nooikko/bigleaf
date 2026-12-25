@@ -3,28 +3,30 @@ updates:
   - package-ecosystem: npm
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
     # Matches minimumReleaseAge in pnpm-workspace.yaml, which refuses newer versions.
     cooldown:
       default-days: 7
+    ignore:
+      # Follows the Node version in package.json, not the newest one.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
     groups:
-      npm-minor-and-patch:
+      npm:
         patterns: ["*"]
-        update-types: [minor, patch]
 
   - package-ecosystem: cargo
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
     groups:
-      cargo-minor-and-patch:
+      cargo:
         patterns: ["*"]
-        update-types: [minor, patch]
 
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
     groups:
       actions:
         patterns: ["*"]

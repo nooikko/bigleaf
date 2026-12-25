@@ -25,15 +25,16 @@ body:
   - type: input
     id: version
     attributes:
-      label: Version or commit
-      description: The output of `git rev-parse --short HEAD` if you built it yourself.
+      label: Bigleaf version
+      description: From the file you downloaded, or `git rev-parse --short HEAD` if you built it yourself.
+      placeholder: 0.1.0
     validations:
       required: true
   - type: input
     id: os
     attributes:
       label: Operating system
-      placeholder: macOS 15.2, Apple Silicon
+      placeholder: macOS 26.2, Apple Silicon
     validations:
       required: true
   - type: input

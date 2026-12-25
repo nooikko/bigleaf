@@ -4,7 +4,7 @@
       <stop offset="0" stop-color="#2b2723"/>
       <stop offset="1" stop-color="#100e0c"/>
     </linearGradient>
-    <linearGradient id="dot" x1="0" y1="0" x2="0" y2="1">
+    <linearGradient id="leaf" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#ff9a4d"/>
       <stop offset="1" stop-color="#ee6a1f"/>
     </linearGradient>
@@ -15,5 +15,7 @@
     <path d="M424 288H404Q336 288 336 356V436Q336 512 254 512Q336 512 336 588V668Q336 736 404 736H424"/>
     <path d="M600 288H620Q688 288 688 356V436Q688 512 770 512Q688 512 688 588V668Q688 736 620 736H600"/>
   </g>
-  <circle cx="512" cy="512" r="74" fill="url(#dot)"/>
+  <path d="M425 599C396 476 470 416 601 423C608 554 548 628 425 599Z" fill="url(#leaf)"/>
+  <path d="M392 632L540 484" fill="none" stroke="#1d1a17" stroke-width="20" stroke-linecap="round"/>
+  <path d="M392 632L430 594" fill="none" stroke="#ee6a1f" stroke-width="24" stroke-linecap="round"/>
 </svg>

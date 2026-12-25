@@ -1,0 +1,15 @@
+{
+  "sameAs": {
+    "alloc-stdlib": "alloc-no-stdlib",
+    "selectors": "cssparser"
+  },
+  "mitCopyright": {
+    "@radix-ui/.*": "Copyright (c) 2022 WorkOS",
+    "@tauri-apps/plugin-.*": "Copyright (c) 2017 - Present Tauri Apps Contributors",
+    "(objc2|block2|dispatch2).*": "Copyright 2026 Mads Marquart",
+    "dlopen2": "Copyright (c) 2017 Szymon Wieloch\nCopyright (C) 2019 Ahmed Masud <ahmed.masud@saf.ai>\nCopyright (C) 2022 OpenByte <development.openbyte@gmail.com>",
+    "libappindicator-sys": "Copyright (c) 2017-2021 qDot\nCopyright (c) 2021 Tauri Apps Contributors",
+    "webview2-com(-sys)?": "Copyright (c) 2021 Bill Avery",
+    "Rust standard library": "Copyright (c) The Rust Project Contributors"
+  }
+}

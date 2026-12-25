@@ -1,12 +1,12 @@
 [package]
-name = "nok-desktop"
+name = "bigleaf"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "NOK JSON Viewer desktop application"
+description = "Bigleaf desktop application"
 
 [lib]
-name = "nok_desktop_lib"
+name = "bigleaf_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

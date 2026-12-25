@@ -1,4 +1,4 @@
-import { cn } from "@nok/ui/lib/utils";
+import { cn } from "@bigleaf/ui/lib/utils";
 import { ChevronRight } from "lucide-react";
 import type { TreeNode } from "./types";
 

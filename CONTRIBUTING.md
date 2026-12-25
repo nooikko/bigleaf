@@ -5,12 +5,12 @@ agree on the approach before you spend time on it.
 
 ## Set up
 
-You need Node.js 22+, pnpm 10+, stable Rust with `rustfmt` and `clippy`, and the
+You need Node.js 22.12+, pnpm 10+, stable Rust with `rustfmt` and `clippy`, and the
 [Tauri system dependencies](https://v2.tauri.app/start/prerequisites/) for your platform.
 
 ```bash
-git clone https://github.com/nooikko/nok-json-viewer.git
-cd nok-json-viewer
+git clone https://github.com/nooikko/bigleaf.git
+cd bigleaf
 pnpm install
 pnpm dev
 ```
@@ -35,6 +35,10 @@ from the benchmark on the same input:
 cargo run --release --example bench-index -- 256    # synthetic 256 MB document
 ```
 
+If you change dependencies, check them with
+[`cargo deny check`](https://github.com/EmbarkStudios/cargo-deny) and run
+`pnpm licenses:generate` to update the notices that ship with the app.
+
 ## Send a pull request
 
 1. Fork the repository and branch from `main`.
@@ -43,11 +47,11 @@ cargo run --release --example bench-index -- 256    # synthetic 256 MB document
    `fix(engine): handle empty arrays`. The usual scopes are `desktop` and `engine`.
 3. Open the pull request against `main` and fill in the template.
 
-CI runs the checks above and builds the frontend. All of it has to pass before a merge.
+CI runs the checks above, with the Rust ones on macOS, Windows and Linux. All of it has to pass before a merge.
 
 ## Questions
 
-[Open an issue](https://github.com/nooikko/nok-json-viewer/issues/new/choose). Report security
+Ask in [Discussions](https://github.com/nooikko/bigleaf/discussions). Report security
 problems [privately](SECURITY.md) instead.
 
 Contributions are released under the [MIT License](LICENSE).

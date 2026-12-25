@@ -1,4 +1,4 @@
-import { cn } from "@nok/ui/lib/utils";
+import { cn } from "@bigleaf/ui/lib/utils";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { type CSSProperties, useEffect, useState } from "react";
 import { HighlightedText } from "@/features/search/highlighted-text";

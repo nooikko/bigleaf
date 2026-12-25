@@ -1,6 +1,5 @@
 {
-  "name": "@nok/typescript-config",
-  "version": "0.0.0",
+  "name": "@bigleaf/typescript-config",
   "private": true,
   "license": "MIT",
   "files": [

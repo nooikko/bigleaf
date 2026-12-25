@@ -8,8 +8,8 @@ import {
   Popover,
   PopoverContent,
   PopoverTrigger,
-} from "@nok/ui/components";
-import { cn } from "@nok/ui/lib/utils";
+} from "@bigleaf/ui/components";
+import { cn } from "@bigleaf/ui/lib/utils";
 import { Check, ChevronDown, X } from "lucide-react";
 import { useId, useState } from "react";
 

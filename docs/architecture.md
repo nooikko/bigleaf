@@ -1,6 +1,6 @@
 # Architecture
 
-NOK JSON Viewer is a [Tauri 2](https://v2.tauri.app) desktop app: a React and TypeScript
+Bigleaf is a [Tauri 2](https://v2.tauri.app) desktop app: a React and TypeScript
 frontend over a Rust engine. The repository is a pnpm workspace (run through Turborepo) and a
 Cargo workspace side by side.
 
