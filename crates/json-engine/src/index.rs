@@ -243,7 +243,7 @@ impl StructuralIndex {
             };
             pos = skip_ws(buffer, pos);
             match buffer.get(pos) {
-                None => return Err(EngineError::InvalidNode), // unterminated container
+                None => return Err(EngineError::Malformed), // unterminated container
                 Some(&b) if b == close => {
                     let p = parent as usize;
                     // A container ending past the 32-bit space cannot record its
@@ -267,7 +267,7 @@ impl StructuralIndex {
                 }
             } else {
                 if buffer.get(pos) != Some(&b',') {
-                    return Err(EngineError::InvalidNode);
+                    return Err(EngineError::Malformed);
                 }
                 pos = skip_ws(buffer, pos + 1);
             }
@@ -275,12 +275,12 @@ impl StructuralIndex {
             let key = if container == NodeKind::Object {
                 let key_start = pos;
                 if buffer.get(key_start) != Some(&b'"') {
-                    return Err(EngineError::InvalidNode);
+                    return Err(EngineError::Malformed);
                 }
                 let key_end = scan_string(buffer, key_start)?;
                 pos = skip_ws(buffer, key_end);
                 if buffer.get(pos) != Some(&b':') {
-                    return Err(EngineError::InvalidNode);
+                    return Err(EngineError::Malformed);
                 }
                 pos = skip_ws(buffer, pos + 1);
                 Some((key_start, key_end))
@@ -334,7 +334,7 @@ impl StructuralIndex {
             return Ok(Emit::Capped);
         }
         let Some(&lead) = buffer.get(start) else {
-            return Err(EngineError::InvalidNode);
+            return Err(EngineError::Malformed);
         };
         let kind = classify(lead);
         match kind {
@@ -353,6 +353,9 @@ impl StructuralIndex {
             }
             _ => {
                 let end = scan_scalar(buffer, start);
+                if end == start {
+                    return Err(EngineError::Malformed); // e.g. a trailing comma
+                }
                 self.finish_scalar(start, end, key, kind, parent)
             }
         }

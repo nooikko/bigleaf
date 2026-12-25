@@ -13,13 +13,15 @@ pub enum EngineError {
     Regex(String),
     #[error("invalid node range")]
     InvalidNode,
+    #[error("the file is not valid JSON, or it ends before the document does")]
+    Malformed,
     #[error("the file is empty")]
     EmptyDocument,
     #[error("value is too large to return ({size} bytes, limit {limit})")]
     ValueTooLarge { size: usize, limit: usize },
     #[error(
-        "the file contains more than one JSON document (newline-delimited JSON \
-         is not supported yet); only the first would be shown, so it was not opened"
+        "the file contains more than one JSON document; if it is newline-delimited \
+         JSON, give it a .jsonl or .ndjson extension and open it again"
     )]
     TrailingContent,
 }

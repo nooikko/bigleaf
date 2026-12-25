@@ -34,11 +34,11 @@ impl<'a> ChildScanner<'a> {
         let open = match container {
             NodeKind::Object => b'{',
             NodeKind::Array => b'[',
-            _ => return Err(EngineError::InvalidNode),
+            _ => return Err(EngineError::Malformed),
         };
         let pos = skip_ws(bytes, 0);
         if bytes.get(pos) != Some(&open) {
-            return Err(EngineError::InvalidNode);
+            return Err(EngineError::Malformed);
         }
         Ok(Self {
             bytes,
@@ -67,7 +67,7 @@ impl<'a> ChildScanner<'a> {
         }
         if !self.first {
             if self.bytes.get(self.pos) != Some(&b',') {
-                return Err(EngineError::InvalidNode);
+                return Err(EngineError::Malformed);
             }
             self.pos = skip_ws(self.bytes, self.pos + 1);
         }
@@ -76,12 +76,12 @@ impl<'a> ChildScanner<'a> {
         let key = if self.container == NodeKind::Object {
             let key_start = self.pos;
             if self.bytes.get(key_start) != Some(&b'"') {
-                return Err(EngineError::InvalidNode);
+                return Err(EngineError::Malformed);
             }
             let key_end = scan_string(self.bytes, key_start)?;
             self.pos = skip_ws(self.bytes, key_end);
             if self.bytes.get(self.pos) != Some(&b':') {
-                return Err(EngineError::InvalidNode);
+                return Err(EngineError::Malformed);
             }
             self.pos = skip_ws(self.bytes, self.pos + 1);
             Some((key_start, key_end))
@@ -136,8 +136,11 @@ pub(crate) fn scan_value(bytes: &[u8], start: usize) -> Result<usize> {
     match bytes.get(start) {
         Some(b'"') => scan_string(bytes, start),
         Some(b'{' | b'[') => scan_container(bytes, start),
-        Some(_) => Ok(scan_scalar(bytes, start)),
-        None => Err(EngineError::InvalidNode),
+        Some(_) => match scan_scalar(bytes, start) {
+            end if end == start => Err(EngineError::Malformed),
+            end => Ok(end),
+        },
+        None => Err(EngineError::Malformed),
     }
 }
 
@@ -161,7 +164,7 @@ pub(crate) fn scan_string(bytes: &[u8], start: usize) -> Result<usize> {
             None => break,
         }
     }
-    Err(EngineError::InvalidNode)
+    Err(EngineError::Malformed)
 }
 
 /// Returns the index just past the object/array beginning at `start`, tracking
@@ -189,7 +192,7 @@ pub(crate) fn scan_container(bytes: &[u8], start: usize) -> Result<usize> {
         }
         i += 1;
     }
-    Err(EngineError::InvalidNode)
+    Err(EngineError::Malformed)
 }
 
 /// Fails when anything other than whitespace follows `after` in `bytes`.
