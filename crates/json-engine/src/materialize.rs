@@ -90,6 +90,46 @@ pub fn get_children(
     Ok(out)
 }
 
+/// The position of the child starting at absolute byte `target` among `node`'s
+/// children, counted the way [`get_children`] counts its `offset`: hidden fields
+/// are skipped. `None` when no visible child starts there.
+///
+/// This is what lets a match deep in a huge array be shown by loading only the
+/// page around it instead of every page before it.
+pub fn child_position(
+    buffer: &[u8],
+    node: NodeRef,
+    target: u64,
+    hidden_fields: &[String],
+) -> Result<Option<u64>> {
+    let slice = slice_of(buffer, node)?;
+    let kind = kind_of(slice);
+    if !matches!(kind, NodeKind::Object | NodeKind::Array) {
+        return Ok(None);
+    }
+    let mut scanner = ChildScanner::new(slice, kind)?;
+    let mut position = 0;
+    while let Some(child) = scanner.next_child()? {
+        let start = node.offset + child.start as u64;
+        if start > target {
+            break;
+        }
+        let is_hidden = match child.key {
+            Some((from, to)) if !hidden_fields.is_empty() => {
+                hidden_fields.contains(&decode_key(&slice[from..to])?)
+            }
+            _ => false,
+        };
+        if start == target {
+            return Ok((!is_hidden).then_some(position));
+        }
+        if !is_hidden {
+            position += 1;
+        }
+    }
+    Ok(None)
+}
+
 /// A root summary built **without scanning the document**, so the tree renders
 /// the instant a file opens. For the common non-empty array/object root this
 /// touches only the leading/trailing whitespace and the opening bracket: the

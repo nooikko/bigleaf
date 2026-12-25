@@ -17,7 +17,7 @@ pub use error::{EngineError, Result};
 pub use index::{
     top_level_array_ranges, ArrayLayout, NodeKind, NodeRef, NodeSummary, StructuralIndex,
 };
-pub use materialize::{get_children, get_value, root_shell, RenderOptions};
+pub use materialize::{child_position, get_children, get_value, root_shell, RenderOptions};
 pub use schema::{derive_schema, DerivedSchema, KeyStat};
 pub use search::{search, CharSpan, SearchHit, SearchMode, SearchQuery, SearchScope};
 pub use session::FileSession;

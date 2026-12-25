@@ -1,6 +1,6 @@
 use std::io::Write;
 
-use json_engine::{get_children, get_value, FileSession, NodeKind, StructuralIndex};
+use json_engine::*;
 use tempfile::NamedTempFile;
 
 fn temp_json(content: &str) -> NamedTempFile {
@@ -267,4 +267,37 @@ fn single_document_with_surrounding_whitespace_still_opens() {
         .expect("scan")
         .expect("array root");
     assert_eq!(ranges.len(), 3);
+}
+
+#[test]
+fn child_position_agrees_with_paging() {
+    let hidden = vec!["b".to_string()];
+    for (text, hidden) in [
+        (r#"  [10, {"x":[1]}, "s", null]"#, &[][..]),
+        (r#"{"a":1, "b":2, "c":{"b":3}, "d":4}"#, &hidden[..]),
+    ] {
+        let buf = text.as_bytes();
+        let root = root_shell(buf).expect("root").node;
+        let options = RenderOptions {
+            hidden_fields: hidden,
+            ..RenderOptions::default()
+        };
+        let children = get_children(buf, root, 0, 100, &options).expect("children");
+        for (i, child) in children.iter().enumerate() {
+            let position = child_position(buf, root, child.node.offset, hidden).expect("position");
+            assert_eq!(position, Some(i as u64), "{text}");
+        }
+        assert_eq!(
+            child_position(buf, root, root.offset, hidden).expect("position"),
+            None
+        );
+    }
+
+    let buf = br#"{"a":1,"b":2}"#;
+    let root = root_shell(buf).expect("root").node;
+    assert_eq!(
+        child_position(buf, root, 11, &hidden).expect("position"),
+        None,
+        "a hidden child has no position"
+    );
 }
