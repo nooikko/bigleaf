@@ -205,6 +205,30 @@ pub async fn get_children(
     .map_err(|e| e.to_string())
 }
 
+/// Finds where the child starting at byte `target` sits among `node`'s visible
+/// children, so the page holding it can be fetched directly.
+#[tauri::command]
+pub async fn child_position(
+    node: NodeRef,
+    target: u64,
+    state: State<'_, AppState>,
+) -> Result<Option<u64>, String> {
+    let hidden_fields = state
+        .config
+        .read()
+        .map_err(|_| lock_poisoned())?
+        .as_ref()
+        .map_or_else(Vec::new, |config| config.hidden_fields.clone());
+    let (session, _) = state.session_and_index()?;
+    // Scans up to the target, which can be most of the file.
+    tauri::async_runtime::spawn_blocking(move || {
+        json_engine::child_position(session.buffer(), node, target, &hidden_fields)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
+
 /// Returns the raw JSON text of `node` (used to show scalar/leaf values).
 #[tauri::command]
 pub async fn get_value(node: NodeRef, state: State<'_, AppState>) -> Result<String, String> {

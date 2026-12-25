@@ -14,6 +14,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::open_file,
             commands::get_children,
+            commands::child_position,
             commands::get_value,
             commands::search,
             commands::derive_schema,

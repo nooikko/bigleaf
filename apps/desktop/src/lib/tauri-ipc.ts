@@ -44,6 +44,11 @@ export const openFile = (
 export const getChildren = (node: NodeRef, offset: number, limit: number): Promise<NodeSummary[]> =>
   invoke<NodeSummary[]>("get_children", { node, offset, limit });
 
+/** Finds the position of the child starting at byte `target` among `node`'s
+ * visible children, or `null` when no visible child starts there. */
+export const getChildPosition = (node: NodeRef, target: number): Promise<number | null> =>
+  invoke<number | null>("child_position", { node, target });
+
 /** Fetches the raw JSON text of a node. */
 export const getValue = (node: NodeRef): Promise<string> => invoke<string>("get_value", { node });
 

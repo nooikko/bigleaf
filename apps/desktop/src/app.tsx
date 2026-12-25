@@ -36,6 +36,7 @@ export const App = () => {
     patchRootNode,
     toggle,
     loadMore,
+    loadEarlier,
     expandPath,
     refresh,
   } = useFlatTree();
@@ -395,6 +396,7 @@ export const App = () => {
             nodes={nodes}
             onToggle={toggle}
             onLoadMore={loadMore}
+            onLoadEarlier={loadEarlier}
             hitMap={hitMap}
             hits={search.hits}
             currentHitIndex={search.currentIndex}

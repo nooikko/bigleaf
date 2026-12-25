@@ -38,6 +38,9 @@ export interface TreeNode {
    * than `childCount` even when everything is loaded, because `childCount` is
    * structural and hidden fields remove rows without changing it. */
   loadedCount: number;
+  /** Position of the first loaded child. Above zero when a match was revealed by
+   * loading the page around it rather than every page before it. */
+  firstLoaded: number;
   label: string | null;
   /** True while the exact `childCount` is still being computed by the index. */
   countPending: boolean;

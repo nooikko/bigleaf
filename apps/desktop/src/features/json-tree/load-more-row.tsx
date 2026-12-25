@@ -6,22 +6,25 @@ interface LoadMoreRowProps {
   /** Children left to load, or `null` when the count is still pending. */
   remaining: number | null;
   isLoading: boolean;
-  onLoadMore: (nodeId: string) => void;
+  direction: "earlier" | "more";
+  onLoad: (nodeId: string) => void;
 }
 
 const INDENT_PX = 16;
 
-/** A row rendered after a partially-loaded container to fetch the next page. */
+/** A row at either end of a partially-loaded container that fetches the next
+ * page in its direction. */
 export const LoadMoreRow = ({
   parentId,
   depth,
   remaining,
   isLoading,
-  onLoadMore,
+  direction,
+  onLoad,
 }: LoadMoreRowProps) => (
   <button
     type="button"
-    onClick={() => onLoadMore(parentId)}
+    onClick={() => onLoad(parentId)}
     disabled={isLoading}
     className="flex w-full items-center px-2 text-left font-mono text-[11px] text-muted-foreground italic transition-colors hover:bg-accent hover:text-foreground/80"
     style={{
@@ -33,8 +36,8 @@ export const LoadMoreRow = ({
       {isLoading
         ? "loading…"
         : remaining === null
-          ? "load more…"
-          : `load ${remaining.toLocaleString()} more…`}
+          ? `load ${direction}…`
+          : `load ${remaining.toLocaleString()} ${direction}…`}
     </span>
   </button>
 );

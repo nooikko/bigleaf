@@ -3,11 +3,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { NodeSummary } from "./types";
 import { useFlatTree } from "./use-flat-tree";
 
-vi.mock("@/lib/tauri-ipc", () => ({ getChildren: vi.fn() }));
+vi.mock("@/lib/tauri-ipc", () => ({ getChildren: vi.fn(), getChildPosition: vi.fn() }));
 vi.mock("@/lib/logger", () => ({ logger: { error: vi.fn(), warn: vi.fn() } }));
 
-const { getChildren } = await import("@/lib/tauri-ipc");
+const { getChildPosition, getChildren } = await import("@/lib/tauri-ipc");
 const mockGetChildren = vi.mocked(getChildren);
+const mockGetChildPosition = vi.mocked(getChildPosition);
 
 const CHILD_PAGE_LIMIT = 1000;
 
@@ -40,6 +41,7 @@ const leaves = (base: number, n: number) => Array.from({ length: n }, (_, i) => 
 
 beforeEach(() => {
   mockGetChildren.mockReset();
+  mockGetChildPosition.mockReset();
 });
 
 describe("useFlatTree", () => {
@@ -280,6 +282,7 @@ describe("useFlatTree", () => {
 
   it("gives up revealing a match when a page fails to load", async () => {
     mockGetChildren.mockResolvedValueOnce(leaves(1, CHILD_PAGE_LIMIT));
+    mockGetChildPosition.mockResolvedValue(3999);
     mockGetChildren.mockRejectedValue(new Error("unreadable"));
     const { result } = renderHook(() => useFlatTree());
     act(() => result.current.reset(container(0, 5000)));
@@ -293,5 +296,36 @@ describe("useFlatTree", () => {
 
     expect(index).toBe(-1);
     expect(mockGetChildren).toHaveBeenCalledTimes(2);
+  });
+
+  it("reveals a distant match by loading only the page around it", async () => {
+    // Children sit at offsets 1..5000, so position = offset - 1.
+    mockGetChildPosition.mockImplementation(async (_node, target) => target - 1);
+    mockGetChildren.mockImplementation(async (_node, offset, limit) =>
+      leaves(offset + 1, Math.min(limit, 5000 - offset)),
+    );
+    const { result } = renderHook(() => useFlatTree());
+    await act(async () => result.current.open(container(0, 5000)));
+    let index = -1;
+    await act(async () => {
+      index = await result.current.expandPath([
+        { offset: 0, len: 100 },
+        { offset: 3501, len: 1 },
+      ]);
+    });
+
+    expect(result.current.nodes[index]?.id).toBe("3501");
+    expect(result.current.nodes[0]).toMatchObject({ firstLoaded: 3000, loadedCount: 1000 });
+    expect(mockGetChildren).toHaveBeenCalledTimes(2);
+
+    await act(async () => result.current.loadEarlier("0"));
+    await act(async () => result.current.loadMore("0"));
+    expect(result.current.nodes[0]).toMatchObject({ firstLoaded: 2000, loadedCount: 3000 });
+    expect(result.current.nodes.slice(1).map((n) => n.id)).toEqual(
+      leaves(2001, 3000).map((n) => String(n.node.offset)),
+    );
+
+    await act(async () => result.current.refresh(container(0, 5000)));
+    expect(result.current.nodes[0]?.firstLoaded).toBe(2000);
   });
 });

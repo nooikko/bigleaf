@@ -18,6 +18,7 @@ interface JsonTreeProps {
   nodes: TreeNode[];
   onToggle: (node: TreeNode) => void;
   onLoadMore: (nodeId: string) => void;
+  onLoadEarlier: (nodeId: string) => void;
   hitMap: Map<string, HitInfo>;
   hits: SearchHit[];
   currentHitIndex: number;
@@ -32,7 +33,7 @@ interface JsonTreeProps {
 type VirtualRow =
   | { kind: "node"; node: TreeNode }
   | {
-      kind: "load-more";
+      kind: "load-more" | "load-earlier";
       parentId: string;
       depth: number;
       remaining: number | null;
@@ -58,9 +59,9 @@ const buildRows = (nodes: TreeNode[]): VirtualRow[] => {
         // their difference is only a usable "N more" while nothing is filtered
         // out. When it isn't meaningful the row just says "load more".
         remaining:
-          top.countPending || top.childCount <= top.loadedCount
+          top.countPending || top.childCount <= top.firstLoaded + top.loadedCount
             ? null
-            : top.childCount - top.loadedCount,
+            : top.childCount - top.firstLoaded - top.loadedCount,
         isLoading: top.isLoading,
       });
     }
@@ -69,6 +70,15 @@ const buildRows = (nodes: TreeNode[]): VirtualRow[] => {
   for (const node of nodes) {
     flush(node.depth);
     rows.push({ kind: "node", node });
+    if (node.isExpanded && node.firstLoaded > 0) {
+      rows.push({
+        kind: "load-earlier",
+        parentId: node.id,
+        depth: node.depth + 1,
+        remaining: node.firstLoaded,
+        isLoading: node.isLoading,
+      });
+    }
     if (node.isExpanded && !node.allLoaded) {
       pending.push(node);
     }
@@ -78,7 +88,7 @@ const buildRows = (nodes: TreeNode[]): VirtualRow[] => {
 };
 
 const rowKey = (row: VirtualRow): string =>
-  row.kind === "node" ? `n-${row.node.id}` : `lm-${row.parentId}`;
+  row.kind === "node" ? `n-${row.node.id}` : `${row.kind}-${row.parentId}`;
 
 /** Walks backwards from `fromIndex` through `rows`, collecting each strict
  * ancestor as identified by decreasing depth. Returns root → … → topmost. */
@@ -111,6 +121,7 @@ export const JsonTree = ({
   nodes,
   onToggle,
   onLoadMore,
+  onLoadEarlier,
   hitMap,
   hits,
   currentHitIndex,
@@ -231,7 +242,8 @@ export const JsonTree = ({
                       depth={row.depth}
                       remaining={row.remaining}
                       isLoading={row.isLoading}
-                      onLoadMore={onLoadMore}
+                      direction={row.kind === "load-earlier" ? "earlier" : "more"}
+                      onLoad={row.kind === "load-earlier" ? onLoadEarlier : onLoadMore}
                     />
                   )}
                 </div>
