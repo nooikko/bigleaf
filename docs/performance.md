@@ -32,7 +32,7 @@ benchmarks done in this area — keep it updated as the engine evolves.
 ## Measured results — real file (`conversations.json`)
 
 - File: **275.3 MB**, top-level **array of 1,517 conversation objects**, nested messages,
-  text-heavy values with escapes. Fully indexes to **2.17 M nodes** (~45 MB index, never
+  text-heavy values with escapes. Fully indexes to **2.17 M nodes** (~54 MB index, never
   hits the node cap).
 - Measured on the development machine via `bench-index.rs`. Times vary with hardware and
   page-cache state; treat as ratios, not absolutes.
@@ -59,10 +59,9 @@ The headline: original dev build **15.5 MB/s → ~490 MB/s** (~30×) on dense da
 
 ---
 
-## What changed this session (shipped; in the working tree)
+## The first optimization pass
 
-All changes are in `crates/json-engine` and the root `Cargo.toml`. Verified: `cargo fmt`,
-`cargo clippy --all-targets -D warnings`, and 31 tests all clean.
+All changes are in `crates/json-engine` and the root `Cargo.toml`.
 
 1. **Dev-profile optimization** (root `Cargo.toml`) — `opt-level = 3` for `json-engine`,
    `memchr`, `serde_json` in the `dev` profile. `tauri dev` was compiling the hot scan loop
@@ -83,8 +82,8 @@ All changes are in `crates/json-engine` and the root `Cargo.toml`. Verified: `ca
    architecture; structural errors are still caught).
 5. **Node cap raised to 30 M, framed as a ceiling** (`index.rs`) — the cap is a *stop
    condition, not a pre-allocation*. The columnar arrays grow on demand and `shrink_to_fit`
-   at the end, so resident memory tracks the document's actual node count (~21 B/node), not
-   the cap. 30 M ⇒ ~630 MB worst case, paid only by files that need it.
+   at the end, so resident memory tracks the document's actual node count (~25 B/node), not
+   the cap. 30 M ⇒ ~750 MB worst case, paid only by files that need it.
 
 ### Key decisions & rationale
 
@@ -173,8 +172,8 @@ Measured on `conversations.json` (275 MB, 1,517 elements, 2.17 M nodes; 14-core)
 Net: the background "time-until-search-ready" build dropped **~3.5×**, and a full redundant
 document pass was removed (old flow = count pass ~0.17 s + serial build ~0.18 s ≈ 0.35 s of
 scanning; new flow = one scan ~0.17 s + parallel build ~0.05 s ≈ 0.22 s). The open path
-(time-to-first-render) is **unchanged** — it's gated by the count scan, which is roadmap #2
-(deferred count), not Stage A. `madvise` benefits cold opens; the page cache was warm in this
+(time-to-first-render) is **unchanged** by Stage A; the deferred count below is what made it
+constant-time. `madvise` benefits cold opens; the page cache was warm in this
 run, so its delta isn't isolated here. Correctness: a `parallel_build_matches_serial` test
 asserts the parallel index is byte-identical to the serial one.
 
@@ -186,13 +185,13 @@ whole-file UTF-8 validation, no count) — so the tree renders the instant the f
 The exact child count is **deferred**: the background index reports it
 (`IndexComplete.rootChildCount`) and the UI backfills the root's count and preview in place.
 During the gap the root shows `[ … ]`, is fully expandable, and pages via **end-of-page
-detection** (a short page pins the exact count). Search is gated until the index is ready, so
+detection** (a short page proves there is nothing more to load). Search is gated until the index is ready, so
 it always sees the exact count.
 
 Measured on `conversations.json` (275 MB): the synchronous open path (`root_shell`) is
 **~0 ms** (sub-microsecond — it touches ~2 pages), versus the old count-before-render path of
 ~0.17 s warm / ~0.5 s cold; the count backfills ~0.22 s later from the background scan+build.
-**This is the felt win — the tree appears instantly at any file size** (the old path's cost
+**This is the felt win — the tree appears instantly at any size of memory-mapped `.json` file** (the old path's cost
 scaled with file size; this is O(1)). Touches the backend (`root_shell`,
 `IndexComplete.rootChildCount`, scan moved fully into the background) and frontend (a
 `countPending` flag on `NodeSummary`/`TreeNode`, end-of-page detection in `loadMore`/`expand`,

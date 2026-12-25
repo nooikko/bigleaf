@@ -1,85 +1,57 @@
 # NOK JSON Viewer
 
-A high-performance desktop JSON viewer built with **Tauri 2**, **React**, **TypeScript**,
-and a **Rust** engine — aimed at opening and navigating very large JSON files quickly
-(competing with tools like Dadroit).
+Open, browse and search JSON files that are too big for your editor.
 
-This repository is a Turborepo-style monorepo (pnpm workspaces + a Cargo workspace).
+[![CI](https://github.com/nooikko/nok-json-viewer/actions/workflows/ci.yml/badge.svg)](https://github.com/nooikko/nok-json-viewer/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-## Architecture
+![A JSON file of orders open in NOK JSON Viewer, with search matches highlighted in the tree](docs/screenshot.png)
 
-The performance approach is **memory-map + lazy materialization**, plus a compact
-structural index built at open for search:
+A 275 MB JSON file with 2.17 million nodes shows its tree immediately and is ready to search
+in about a quarter of a second ([measured on a 14-core machine](docs/performance.md)). Your
+files stay on your computer.
 
-- The Rust engine (`crates/json-engine`) memory-maps the file (`memmap2`) — only
-  OS-paged bytes are resident, never a full in-memory parse.
-- A node's identity is its **byte range** (`offset`+`len`) in the mapping. `get_children`
-  re-slices the mapping and structurally scans exactly one level on demand, returning a
-  paged set of child summaries — so the DOM and IPC payloads stay proportional to the
-  visible page (one level, ≤1000 children), never the whole document. Containers summarize
-  to `{ N keys }`; scalar leaves carry their **full** value so long text is shown without
-  truncation (a high safety ceiling guards only against pathological multi-MB blobs).
-- On open, a background thread builds a compact **columnar structural index** (≈20 B/node:
-  offset, length, key span, kind, parent), streaming progress to the UI over a Tauri
-  `Channel`. Search runs over it with SIMD substring (`memchr::memmem`) or `regex`, matching
-  keys and/or values, returning each hit's ancestor path and match spans.
-- The React frontend keeps a **flattened array of visible nodes** rendered with
-  `@tanstack/react-virtual`. Matches are highlighted; next/prev expands the ancestor path
-  (paging children on demand) and scrolls the hit into view.
+## What you can do with it
 
-## Features
+- **Open huge files without the wait.** A `.json` file is read from disk as you browse it, not
+  loaded whole into memory first.
+- **Find anything in the file.** Search keys, values or both, by plain text or regular
+  expression, then step through the matches. The tree opens to each one and highlights it.
+- **See where matches cluster.** Marks along the edge of the tree show each match's position in
+  the document; click one to jump there.
+- **Read log and export files as they are.** JSON Lines (`.jsonl`, `.ndjson`) opens as a list
+  of records. GeoJSON opens too.
+- **Make records recognisable.** Pick a field, such as `name` or `id`, to label every record in
+  a list. Hide the fields you don't care about and choose which ones show in the preview.
+  Settings are remembered for each file until its contents change.
+- **Stay on the keyboard.** Arrow keys move and expand, <kbd>⌘/Ctrl</kbd>+<kbd>F</kbd> searches,
+  <kbd>⌘/Ctrl</kbd>+<kbd>O</kbd> opens a file, and <kbd>Alt</kbd>+<kbd>C</kbd> copies the
+  selected value.
 
-- **Navigate** huge JSON: lazy, paged tree with a "load more" row for >1000 children.
-- **Search**: plain-text + regex, keys and/or values, case toggle, highlight + jump-to-match.
-- **Per-file sessions**: choose a **Primary Display Key** (from a derived schema) to label
-  each top-level record by one of its values instead of `{ N keys }`; persisted per file.
+There are light and dark themes, and you can drag a file straight onto the window.
 
-> Further Dadroit-class extras — JSONPath queries, NDJSON parallel parsing, and binary IPC
-> for bulk payloads — are designed for but not yet implemented.
+## Quickstart
 
-## Layout
-
-```
-apps/desktop          Tauri 2 app — React/TS frontend (src/) + Rust shell (src-tauri/)
-crates/json-engine    Core Rust engine: mmap, byte-range index, lazy materialization
-packages/ui           Shared shadcn/ui components (Tailwind v4)
-packages/logger       @nok/logger — structured pino logger
-packages/typescript-config   Shared tsconfig bases
-```
-
-## Prerequisites
-
-- Node.js 22+ and pnpm 10+
-- Rust (stable) and Cargo
-- macOS: Xcode Command Line Tools. Linux: the Tauri system dependencies
-  (`libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`).
-
-The Tauri CLI is provided by the `@tauri-apps/cli` dev dependency (no global install needed).
-
-## Getting started
+There are no prebuilt downloads yet, so you build it from source. You need
+[Node.js](https://nodejs.org) 22+, [pnpm](https://pnpm.io/installation) 10+, stable
+[Rust](https://rustup.rs), and the
+[Tauri system dependencies](https://v2.tauri.app/start/prerequisites/) for your platform.
 
 ```bash
+git clone https://github.com/nooikko/nok-json-viewer.git
+cd nok-json-viewer
 pnpm install
-pnpm dev          # launches the desktop app (Tauri + Vite dev server)
+pnpm tauri:build
 ```
 
-## Scripts
+The app and its installer are written to `target/release/bundle/`. To run it without
+installing, use `pnpm dev`.
 
-| Command | Description |
-| --- | --- |
-| `pnpm dev` | Run the desktop app in development |
-| `pnpm build` | Build the frontend bundle (fast; no Rust) |
-| `pnpm tauri:build` | Build the full distributable desktop app |
-| `pnpm typecheck` | Type-check all TS packages |
-| `pnpm lint` / `pnpm format` | Biome lint / format |
-| `pnpm check:rust` | `cargo fmt --check` + `cargo clippy -D warnings` |
-| `pnpm test:rust` | Run Rust tests |
+## Where to go next
 
-## Tooling
+- [How it works](docs/architecture.md) and [performance measurements](docs/performance.md)
+- [Report a bug or request a feature](https://github.com/nooikko/nok-json-viewer/issues/new/choose)
+- [Contribute](CONTRIBUTING.md), following the [code of conduct](CODE_OF_CONDUCT.md)
+- [Report a security problem privately](SECURITY.md)
 
-- **Turborepo** orchestrates `build` / `typecheck` / `dev`.
-- **Biome** handles TS/JS lint + format (no ESLint/Prettier).
-- **rustfmt + clippy** (`unsafe_code = "deny"`, `clippy::all`) for Rust.
-
-> The committed app icons are generated placeholders — replace
-> `apps/desktop/src-tauri/icons/` with real artwork via `pnpm tauri icon <path-to-png>`.
+Maintained by [@nooikko](https://github.com/nooikko). Released under the [MIT License](LICENSE).
