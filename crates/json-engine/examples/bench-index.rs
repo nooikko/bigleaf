@@ -161,8 +161,8 @@ fn bench_file(path: &str) {
     time_search(
         buffer,
         &index,
-        "values: 'Claude' (1k, cs)",
-        "Claude",
+        "values: 'alpha' (1k, cs)",
+        "alpha",
         SearchScope::Values,
         1000,
         true,

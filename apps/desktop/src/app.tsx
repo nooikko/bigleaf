@@ -1,4 +1,4 @@
-import { Button } from "@nok/ui/components";
+import { Button } from "@bigleaf/ui/components";
 import { FolderOpen, Moon, Settings, Sun } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DropOverlay } from "@/features/file-open/drop-overlay";
@@ -319,7 +319,7 @@ export const App = () => {
             className="font-display text-[15px] leading-none tracking-tight text-foreground"
             style={{ fontVariationSettings: '"opsz" 96, "SOFT" 50' }}
           >
-            nok<span className="text-primary">.</span>
+            bigleaf<span className="text-primary">.</span>
           </span>
           <span className="font-mono text-[10px] text-muted-foreground/50 leading-none">/</span>
           <span className="font-mono text-[10px] text-muted-foreground/80 leading-none tracking-tight">

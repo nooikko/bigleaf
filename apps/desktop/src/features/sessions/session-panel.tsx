@@ -1,4 +1,4 @@
-import { Button } from "@nok/ui/components";
+import { Button } from "@bigleaf/ui/components";
 import { X } from "lucide-react";
 import { useEffect, useMemo } from "react";
 import { MultiSelectField, type MultiSelectOption } from "./multi-select-field";

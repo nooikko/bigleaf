@@ -1,4 +1,4 @@
-import { cn } from "@nok/ui/lib/utils";
+import { cn } from "@bigleaf/ui/lib/utils";
 
 interface IndexingBarProps {
   active: boolean;

@@ -1,4 +1,4 @@
-import { cn } from "@nok/ui/lib/utils";
+import { cn } from "@bigleaf/ui/lib/utils";
 import { ChevronDown, ChevronUp, Search } from "lucide-react";
 import { type KeyboardEvent, type Ref, useImperativeHandle, useRef } from "react";
 import type { SearchScope } from "@/features/json-tree/types";

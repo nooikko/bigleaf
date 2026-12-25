@@ -2,5 +2,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    nok_desktop_lib::run();
+    bigleaf_lib::run();
 }

@@ -3,12 +3,12 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>NOK JSON Viewer</title>
+    <title>Bigleaf</title>
     <script>
       // Apply persisted theme before first paint to avoid FOUC.
       (() => {
         try {
-          const stored = localStorage.getItem("nok.theme");
+          const stored = localStorage.getItem("bigleaf.theme");
           const prefersDark = window.matchMedia?.("(prefers-color-scheme: dark)").matches;
           const dark = stored === "dark" || (stored !== "light" && prefersDark);
           if (dark) document.documentElement.classList.add("dark");
