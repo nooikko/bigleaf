@@ -16,6 +16,6 @@
   },
   "devDependencies": {
     "@nok/typescript-config": "workspace:*",
-    "typescript": "6.0.3"
+    "typescript": "7.1.2"
   }
 }
