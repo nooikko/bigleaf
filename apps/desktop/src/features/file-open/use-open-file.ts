@@ -67,9 +67,11 @@ export const useOpenFile = (
       // root's count may arrive before there is a root to give it to.
       let isRootOpen = false;
       let earlyRootCount: number | null = null;
+      let isRejected = false;
       const onProgress = (event: IndexProgress) => {
         if (!isCurrent()) return;
         handleProgress(event);
+        if (event.kind === "error") isRejected = true;
         if (event.kind !== "indexComplete") return;
         if (isRootOpen) {
           onRootCount(event.rootChildCount);
@@ -77,13 +79,15 @@ export const useOpenFile = (
           earlyRootCount = event.rootChildCount;
         }
       };
-      setError(null);
       setIsOpening(true);
       setIndexState("indexing");
       setIndexProgress(0);
       try {
         const root = await openFile(path, onProgress);
         if (!isCurrent()) return;
+        // Cleared only now: an error hides the tree of the file that failed, and
+        // dropping it sooner would show that tree while this one opens.
+        if (!isRejected) setError(null);
         onOpened(root);
         isRootOpen = true;
         if (earlyRootCount !== null) onRootCount(earlyRootCount);

@@ -69,4 +69,41 @@ describe("useOpenFile", () => {
     expect(result.current.indexState).toBe("indexing");
     expect(onRootCount).not.toHaveBeenCalled();
   });
+
+  it("keeps a failure on screen until the next file has opened", async () => {
+    mockOpenFile.mockRejectedValueOnce(new Error("the file is empty"));
+    const { result } = renderHook(() => useOpenFile(vi.fn(), vi.fn()));
+    await act(async () => result.current.openPath("/empty.json"));
+    expect(result.current.error).toBe("the file is empty");
+
+    let finishOpening: (summary: NodeSummary) => void = () => {};
+    mockOpenFile.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishOpening = resolve;
+        }),
+    );
+    let opening: Promise<void> = Promise.resolve();
+    act(() => {
+      opening = result.current.openPath("/good.json");
+    });
+    expect(result.current.error).toBe("the file is empty");
+
+    await act(async () => {
+      finishOpening(root);
+      await opening;
+    });
+    expect(result.current.error).toBeNull();
+  });
+
+  it("reports a file the index rejects before its root arrives", async () => {
+    mockOpenFile.mockImplementation(async (_path, onProgress) => {
+      onProgress({ kind: "error", message: "not valid JSON" });
+      return root;
+    });
+    const { result } = renderHook(() => useOpenFile(vi.fn(), vi.fn()));
+    await act(async () => result.current.openPath("/broken.json"));
+
+    expect(result.current.error).toBe("not valid JSON");
+  });
 });
