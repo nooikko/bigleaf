@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import { type CSSProperties, useState } from "react";
 import { HighlightedText } from "@/features/search/highlighted-text";
 import type { HitInfo, TreeNode } from "./types";
+import { isExpandable } from "./use-flat-tree";
 
 const INDENT_PX = 16;
 export const ROW_HEIGHT = 26;
@@ -68,9 +69,8 @@ export const TreeRow = ({
   onSelect,
   onCopy,
 }: TreeRowProps) => {
-  const expandable = (node.kind === "object" || node.kind === "array") && node.childCount > 0;
+  const expandable = isExpandable(node);
   const indentStyle = buildIndentGuides(node.depth);
-  const isLeaf = !expandable && node.kind !== "object" && node.kind !== "array";
 
   const valueText = node.label ?? node.preview;
   const isLongString =
@@ -79,9 +79,9 @@ export const TreeRow = ({
     (valueText.length > LONG_STRING_THRESHOLD || valueText.includes("\n"));
   const [stringExpanded, setStringExpanded] = useState(false);
 
-  const handleClick = (event: React.MouseEvent<HTMLButtonElement>) => {
+  const handleClick = (event: React.MouseEvent<HTMLDivElement>) => {
     onSelect(node.id);
-    if (event.altKey && isLeaf) {
+    if (event.altKey) {
       onCopy(node);
       return;
     }
@@ -96,8 +96,14 @@ export const TreeRow = ({
   };
 
   return (
-    <button
-      type="button"
+    // Not a <button>: long strings nest a real one. Keys are handled app-wide.
+    // biome-ignore lint/a11y/useKeyWithClickEvents: the app-level key handler covers rows
+    <div
+      role="treeitem"
+      tabIndex={-1}
+      aria-level={node.depth + 1}
+      aria-selected={isSelected}
+      aria-expanded={expandable ? node.isExpanded : undefined}
       onClick={handleClick}
       data-node-id={node.id}
       data-selected={isSelected || undefined}
@@ -108,7 +114,7 @@ export const TreeRow = ({
         minHeight: `${ROW_HEIGHT}px`,
       }}
       className={cn(
-        "group relative flex w-full items-start gap-1 px-2 py-[5px] text-left font-mono text-xs leading-[16px]",
+        "group relative flex w-full cursor-default items-start gap-1 px-2 py-[5px] text-left font-mono text-xs leading-[16px]",
         "transition-colors hover:bg-accent/60",
         isSelected && "bg-accent/80",
         hitInfo && !hitInfo.isCurrent && "bg-accent-amber/20",
@@ -241,6 +247,6 @@ export const TreeRow = ({
         {TYPE_CHIP_LABEL[node.kind]}
         {node.kind === "string" && node.label === null ? `·${node.preview.length}` : ""}
       </span>
-    </button>
+    </div>
   );
 };

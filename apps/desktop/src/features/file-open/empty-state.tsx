@@ -1,6 +1,7 @@
 import { cn } from "@nok/ui/lib/utils";
 import { ArrowUpRight, FileJson, Upload } from "lucide-react";
 import { useEffect, useState } from "react";
+import { shortcutLabel } from "@/lib/platform";
 import { getRecentFiles, type RecentFile } from "@/lib/recent-files";
 
 interface EmptyStateProps {
@@ -58,7 +59,7 @@ export const EmptyState = ({ onOpenPicker, onOpenPath, isOpening }: EmptyStatePr
   }, []);
 
   return (
-    <div className="flex h-full w-full items-stretch justify-center p-8">
+    <div className="flex min-h-0 w-full flex-1 items-stretch justify-center p-8">
       <div className="flex w-full max-w-3xl flex-col gap-6">
         <button
           type="button"
@@ -91,7 +92,8 @@ export const EmptyState = ({ onOpenPicker, onOpenPath, isOpening }: EmptyStatePr
               {isOpening ? "Opening…" : "Drop a file here"}
             </span>
             <span className="font-mono text-muted-foreground/70 text-xs">
-              or click to browse <span className="ml-1 text-muted-foreground/50">⌘O</span>
+              or click to browse{" "}
+              <span className="ml-1 text-muted-foreground/50">{shortcutLabel("O")}</span>
             </span>
           </div>
           <div className="mt-2 flex items-center gap-2 font-mono text-[10px] text-muted-foreground/50 uppercase tracking-[0.18em]">

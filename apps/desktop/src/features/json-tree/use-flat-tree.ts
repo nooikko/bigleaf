@@ -21,7 +21,9 @@ const toTreeNode = (summary: NodeSummary, depth: number): TreeNode => ({
   allLoaded: false,
 });
 
-const isExpandable = (node: TreeNode): boolean =>
+export const isExpandable = (
+  node: Pick<TreeNode, "kind" | "childCount" | "countPending">,
+): boolean =>
   (node.kind === "object" || node.kind === "array") && (node.childCount > 0 || node.countPending);
 
 /** Index just past `index`'s subtree: the first later row at depth <= `depth`. */
@@ -39,6 +41,8 @@ const subtreeEnd = (nodes: TreeNode[], index: number, depth: number): number => 
 
 export interface UseFlatTreeResult {
   nodes: TreeNode[];
+  /** Replaces the tree with `root`, opened to its first page of children. */
+  open: (root: NodeSummary) => void;
   reset: (root: NodeSummary) => void;
   /** Backfills the root node's childCount/preview once the index reports them. */
   patchRootNode: (summary: NodeSummary) => void;
@@ -63,6 +67,9 @@ export interface UseFlatTreeResult {
 export const useFlatTree = (): UseFlatTreeResult => {
   const [nodes, setNodes] = useState<TreeNode[]>([]);
   const nodesRef = useRef<TreeNode[]>([]);
+  // Node ids are byte offsets, so two files share them. A page requested before
+  // a re-seed must not be spliced into the tree that replaced it.
+  const epochRef = useRef(0);
 
   const commit = useCallback((next: TreeNode[]) => {
     nodesRef.current = next;
@@ -78,6 +85,7 @@ export const useFlatTree = (): UseFlatTreeResult => {
 
   const reset = useCallback(
     (root: NodeSummary) => {
+      epochRef.current += 1;
       commit([toTreeNode(root, 0)]);
     },
     [commit],
@@ -123,13 +131,16 @@ export const useFlatTree = (): UseFlatTreeResult => {
 
   const expand = useCallback(
     async (node: TreeNode) => {
+      const epoch = epochRef.current;
       setLoading(node.id, true);
       try {
         const children = await getChildren(node.ref, 0, CHILD_PAGE_LIMIT);
+        if (epoch !== epochRef.current) return;
         const current = nodesRef.current;
         const index = current.findIndex((entry) => entry.id === node.id);
         const parent = current[index];
-        if (index === -1 || !parent) {
+        // Already expanded: a second click landed while the first was loading.
+        if (index === -1 || !parent || parent.isExpanded) {
           return;
         }
         const childNodes = children.map((child) => toTreeNode(child, parent.depth + 1));
@@ -151,6 +162,7 @@ export const useFlatTree = (): UseFlatTreeResult => {
           ...current.slice(index + 1),
         ]);
       } catch (cause) {
+        if (epoch !== epochRef.current) return;
         const message = cause instanceof Error ? cause.message : String(cause);
         logger.error({ err: message }, "get_children failed");
         setLoading(node.id, false);
@@ -167,13 +179,16 @@ export const useFlatTree = (): UseFlatTreeResult => {
       if (!node || node.allLoaded) {
         return;
       }
+      const epoch = epochRef.current;
       setLoading(nodeId, true);
       try {
         const more = await getChildren(node.ref, node.loadedCount, CHILD_PAGE_LIMIT);
+        if (epoch !== epochRef.current) return;
         const current = nodesRef.current;
         const index = current.findIndex((entry) => entry.id === nodeId);
         const parent = current[index];
-        if (index === -1 || !parent) {
+        // The same page may have been spliced, or the node collapsed, meanwhile.
+        if (index === -1 || !parent || parent.loadedCount !== node.loadedCount) {
           return;
         }
         const insertAt = subtreeEnd(current, index, parent.depth);
@@ -193,6 +208,7 @@ export const useFlatTree = (): UseFlatTreeResult => {
           ...current.slice(insertAt),
         ]);
       } catch (cause) {
+        if (epoch !== epochRef.current) return;
         const message = cause instanceof Error ? cause.message : String(cause);
         logger.error({ err: message }, "get_children (load more) failed");
         setLoading(nodeId, false);
@@ -203,6 +219,7 @@ export const useFlatTree = (): UseFlatTreeResult => {
 
   const expandPath = useCallback(
     async (path: NodeRef[]): Promise<number> => {
+      const epoch = epochRef.current;
       // `path` is root → … → parent → target; expand every entry except the
       // target, paging each ancestor until the next entry becomes visible.
       for (let i = 0; i < path.length - 1; i += 1) {
@@ -223,10 +240,17 @@ export const useFlatTree = (): UseFlatTreeResult => {
         }
         while (!nodesRef.current.some((entry) => entry.id === nextId)) {
           const current = nodesRef.current.find((entry) => entry.id === ancestorId);
-          if (!current || current.allLoaded) {
+          if (!current?.isExpanded || current.allLoaded) {
             break;
           }
           await loadMore(ancestorId);
+          if (epoch !== epochRef.current) return -1;
+          // A page that failed to load leaves the count unchanged; retrying it
+          // here would spin forever.
+          const after = nodesRef.current.find((entry) => entry.id === ancestorId);
+          if (after?.loadedCount === current.loadedCount) {
+            break;
+          }
         }
       }
 
@@ -237,6 +261,17 @@ export const useFlatTree = (): UseFlatTreeResult => {
       return nodesRef.current.findIndex((entry) => entry.id === String(target.offset));
     },
     [expand, loadMore],
+  );
+
+  const open = useCallback(
+    (root: NodeSummary) => {
+      reset(root);
+      const node = nodesRef.current[0];
+      if (node && isExpandable(node)) {
+        void expand(node);
+      }
+    },
+    [reset, expand],
   );
 
   const toggle = useCallback(
@@ -273,7 +308,8 @@ export const useFlatTree = (): UseFlatTreeResult => {
         }
         chains.push(chain);
       }
-      commit([toTreeNode(root, 0)]);
+      reset(root);
+      const epoch = epochRef.current;
       // Replay shortest chains first so each ancestor is in place before its
       // descendants try to expand under it.
       chains.sort((a, b) => a.length - b.length);
@@ -284,6 +320,7 @@ export const useFlatTree = (): UseFlatTreeResult => {
         // so it has to be opened too — otherwise every chain loses its deepest
         // level, and a root-only expansion is lost entirely.
         await expandPath(chain);
+        if (epoch !== epochRef.current) return;
         const deepest = chain[chain.length - 1];
         if (!deepest) continue;
         const node = nodesRef.current.find((entry) => entry.id === String(deepest.offset));
@@ -292,8 +329,8 @@ export const useFlatTree = (): UseFlatTreeResult => {
         }
       }
     },
-    [commit, expand, expandPath],
+    [reset, expand, expandPath],
   );
 
-  return { nodes, reset, patchRootNode, toggle, loadMore, expandPath, refresh };
+  return { nodes, open, reset, patchRootNode, toggle, loadMore, expandPath, refresh };
 };

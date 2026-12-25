@@ -14,3 +14,6 @@ export const isMacOS = (): boolean => {
   if (typeof navigator === "undefined") return false;
   return MAC_PATTERN.test(navigator.userAgent);
 };
+
+/** Formats a primary-modifier shortcut the way the current OS writes it. */
+export const shortcutLabel = (key: string): string => (isMacOS() ? `⌘${key}` : `Ctrl+${key}`);

@@ -239,4 +239,59 @@ describe("useFlatTree", () => {
     await waitFor(() => expect(result.current.nodes[0]?.isLoading).toBe(false));
     expect(result.current.nodes).toHaveLength(1);
   });
+
+  it("opens the root to its first page, before its count is known", async () => {
+    mockGetChildren.mockResolvedValue([leaf(10)]);
+    const { result } = renderHook(() => useFlatTree());
+    await act(async () => result.current.open(container(0, 0, { countPending: true })));
+
+    expect(result.current.nodes.map((n) => n.id)).toEqual(["0", "10"]);
+  });
+
+  it("splices children once when a node is toggled twice while loading", async () => {
+    mockGetChildren.mockResolvedValue([leaf(10), leaf(11)]);
+    const { result } = renderHook(() => useFlatTree());
+    act(() => result.current.reset(container(0, 2)));
+    const root = result.current.nodes[0];
+    if (!root) throw new Error("no root");
+    await act(async () => {
+      result.current.toggle(root);
+      result.current.toggle(root);
+    });
+
+    expect(result.current.nodes.map((n) => n.id)).toEqual(["0", "10", "11"]);
+  });
+
+  it("drops a page requested for a tree that has since been replaced", async () => {
+    let resolveStale: (page: NodeSummary[]) => void = () => {};
+    mockGetChildren.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveStale = resolve;
+        }),
+    );
+    const { result } = renderHook(() => useFlatTree());
+    act(() => result.current.open(container(0, 1)));
+    act(() => result.current.reset(container(0, 5)));
+    await act(async () => resolveStale([leaf(10)]));
+
+    expect(result.current.nodes.map((n) => n.id)).toEqual(["0"]);
+  });
+
+  it("gives up revealing a match when a page fails to load", async () => {
+    mockGetChildren.mockResolvedValueOnce(leaves(1, CHILD_PAGE_LIMIT));
+    mockGetChildren.mockRejectedValue(new Error("unreadable"));
+    const { result } = renderHook(() => useFlatTree());
+    act(() => result.current.reset(container(0, 5000)));
+    let index = 0;
+    await act(async () => {
+      index = await result.current.expandPath([
+        { offset: 0, len: 100 },
+        { offset: 4000, len: 1 },
+      ]);
+    });
+
+    expect(index).toBe(-1);
+    expect(mockGetChildren).toHaveBeenCalledTimes(2);
+  });
 });

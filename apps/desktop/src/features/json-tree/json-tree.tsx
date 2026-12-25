@@ -194,7 +194,12 @@ export const JsonTree = ({
       <BreadcrumbStrip trail={trail} onJump={trailJump} />
       <div className="relative min-h-0 flex-1">
         <div ref={parentRef} onScroll={handleScroll} className="h-full w-full overflow-auto">
-          <div className="relative w-full" style={{ height: `${virtualizer.getTotalSize()}px` }}>
+          <div
+            role="tree"
+            aria-label="JSON document"
+            className="relative w-full"
+            style={{ height: `${virtualizer.getTotalSize()}px` }}
+          >
             {virtualizer.getVirtualItems().map((item) => {
               const row = rows[item.index];
               if (!row) {

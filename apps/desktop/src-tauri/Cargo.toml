@@ -21,3 +21,6 @@ json-engine = { path = "../../../crates/json-engine" }
 
 [dev-dependencies]
 tempfile = "3"
+
+[lints]
+workspace = true

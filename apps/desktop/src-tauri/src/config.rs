@@ -105,8 +105,8 @@ mod tests {
         // not a refactor.
         assert_eq!(path_key(""), "cbf29ce484222325");
         assert_eq!(
-            path_key("/Users/quinn/data.json"),
-            path_key("/Users/quinn/data.json")
+            path_key("/home/user/data.json"),
+            path_key("/home/user/data.json")
         );
         assert_ne!(path_key("/a.json"), path_key("/b.json"));
         assert_eq!(path_key("a").len(), 16);

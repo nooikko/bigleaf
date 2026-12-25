@@ -13,7 +13,7 @@ import { SearchBar, type SearchBarHandle } from "@/features/search/search-bar";
 import { useSearch } from "@/features/search/use-search";
 import { SessionPanel } from "@/features/sessions/session-panel";
 import { logger } from "@/lib/logger";
-import { isMacOS } from "@/lib/platform";
+import { isMacOS, shortcutLabel } from "@/lib/platform";
 import { getValue } from "@/lib/tauri-ipc";
 import { useTheme } from "@/lib/theme";
 
@@ -30,15 +30,28 @@ const FOCUS_PULSE_MS = 480;
 const TITLEBAR_INSET = isMacOS() ? "pl-[82px]" : "pl-3";
 
 export const App = () => {
-  const { nodes, reset, patchRootNode, toggle, loadMore, expandPath, refresh } = useFlatTree();
+  const {
+    nodes,
+    open: openTree,
+    patchRootNode,
+    toggle,
+    loadMore,
+    expandPath,
+    refresh,
+  } = useFlatTree();
   const rootRef = useRef<NodeSummary | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  // Identifies the open document, so per-file UI is rebuilt when it changes.
+  const [documentId, setDocumentId] = useState(0);
 
   const handleOpened = useCallback(
     (root: NodeSummary) => {
       rootRef.current = root;
-      reset(root);
+      openTree(root);
+      setSelectedId(null);
+      setDocumentId((id) => id + 1);
     },
-    [reset],
+    [openTree],
   );
 
   const handleRootCount = useCallback(
@@ -76,13 +89,12 @@ export const App = () => {
     }
   }, [refresh]);
 
-  const hasContent = nodes.length > 0;
+  const hasContent = nodes.length > 0 && error === null;
   const indexReady = indexState === "ready" || indexState === "partial";
   const search = useSearch(indexReady);
   const { theme, toggle: toggleTheme } = useTheme();
 
   const [panelOpen, setPanelOpen] = useState(false);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [focusPulseId, setFocusPulseId] = useState<string | null>(null);
   const treeRef = useRef<JsonTreeHandle>(null);
   const searchRef = useRef<SearchBarHandle>(null);
@@ -153,7 +165,7 @@ export const App = () => {
   }, []);
 
   // Cmd/Ctrl+F focuses search; Cmd/Ctrl+O opens the file picker; arrows move the
-  // selection; Enter expands/collapses; Alt+C copies the selected scalar value.
+  // selection; Enter expands/collapses; Alt+C copies the selected value.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const mod = event.metaKey || event.ctrlKey;
@@ -171,7 +183,8 @@ export const App = () => {
       }
       if (!hasContent) return;
       const target = event.target as HTMLElement | null;
-      if (target?.tagName === "INPUT" || target?.tagName === "TEXTAREA") return;
+      if (target?.closest("input, textarea, select, [role=dialog]")) return;
+      if (event.key === "Enter" && target?.closest("button")) return;
 
       const currentIndex = selectedId ? nodes.findIndex((n) => n.id === selectedId) : -1;
       // Keyboard navigation must move DOM focus together with selection state.
@@ -184,7 +197,7 @@ export const App = () => {
         setSelectedId(id);
         treeRef.current?.scrollToNode(id);
         requestAnimationFrame(() => {
-          const el = document.querySelector<HTMLButtonElement>(`[data-node-id="${id}"]`);
+          const el = document.querySelector<HTMLElement>(`[data-node-id="${id}"]`);
           el?.focus({ preventScroll: true });
         });
       };
@@ -223,9 +236,10 @@ export const App = () => {
           event.preventDefault();
           toggle(node);
         }
-      } else if (event.altKey && (event.key === "c" || event.key === "C")) {
+      } else if (event.altKey && event.code === "KeyC") {
+        // Matched by physical key: Option+C types "ç" on macOS.
         const node = nodes[currentIndex];
-        if (node && node.kind !== "object" && node.kind !== "array") {
+        if (node) {
           event.preventDefault();
           void handleCopy(node);
         }
@@ -300,7 +314,7 @@ export const App = () => {
             disabled={isOpening}
             onClick={() => void open()}
             className="h-6 gap-1.5 px-2 font-mono text-[10px]"
-            title="Open another file (⌘O)"
+            title={`Open another file (${shortcutLabel("O")})`}
           >
             <FolderOpen className="size-3" />
             {isOpening ? "opening…" : "open"}
@@ -319,6 +333,15 @@ export const App = () => {
         {indexingActive && (
           <span className="shrink-0 font-mono text-[9px] text-muted-foreground/70 uppercase tracking-[0.15em]">
             indexing
+          </span>
+        )}
+
+        {hasContent && indexState === "partial" && (
+          <span
+            className="shrink-0 font-mono text-[9px] text-muted-foreground/70 uppercase tracking-[0.15em]"
+            title="This file is too large to index completely. Browsing covers all of it; search covers only the indexed part."
+          >
+            partial search
           </span>
         )}
 
@@ -349,20 +372,24 @@ export const App = () => {
         <IndexingBar active={indexingActive} progress={indexProgress} />
       </header>
 
-      <main className="relative min-h-0 flex-1">
+      <main className="relative flex min-h-0 flex-1 flex-col">
         {error && (
-          <div className="m-4 rounded-md border border-destructive/30 bg-destructive/10 p-3 font-mono text-destructive text-xs">
+          <div
+            role="alert"
+            className="m-4 mb-0 shrink-0 rounded-md border border-destructive/30 bg-destructive/10 p-3 font-mono text-destructive text-xs"
+          >
             {error}
           </div>
         )}
-        {!error && !hasContent && (
+        {!hasContent && (
           <EmptyState
+            key={error}
             onOpenPicker={() => void open()}
             onOpenPath={(path) => void openPath(path)}
             isOpening={isOpening}
           />
         )}
-        {!error && hasContent && (
+        {hasContent && (
           <JsonTree
             ref={treeRef}
             nodes={nodes}
@@ -381,8 +408,9 @@ export const App = () => {
       </main>
 
       <DropOverlay isVisible={isDragging} />
-      {panelOpen && (
+      {panelOpen && hasContent && (
         <SessionPanel
+          key={documentId}
           onClose={() => setPanelOpen(false)}
           onApplied={() => void refreshAndPreservePlace()}
         />

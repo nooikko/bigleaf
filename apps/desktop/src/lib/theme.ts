@@ -51,7 +51,6 @@ export const useTheme = (): UseThemeResult => {
 
   useEffect(() => {
     applyTheme(theme);
-    writeStored(theme);
   }, [theme]);
 
   // Track the system preference when the user hasn't pinned one (i.e. no stored value).
@@ -70,10 +69,13 @@ export const useTheme = (): UseThemeResult => {
   }, []);
 
   const toggle = useCallback(() => {
-    setThemeState((current) => (current === "light" ? "dark" : "light"));
-  }, []);
+    const next = theme === "light" ? "dark" : "light";
+    writeStored(next);
+    setThemeState(next);
+  }, [theme]);
 
   const setTheme = useCallback((next: Theme) => {
+    writeStored(next);
     setThemeState(next);
   }, []);
 
