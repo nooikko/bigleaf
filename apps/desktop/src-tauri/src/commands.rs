@@ -3,8 +3,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
 use json_engine::{
-    search as engine_search, DerivedSchema, FileSession, NodeRef, NodeSummary, RenderOptions,
-    SearchHit, SearchQuery, StructuralIndex,
+    search_visible, DerivedSchema, FileSession, NodeRef, NodeSummary, RenderOptions, SearchHit,
+    SearchQuery, StructuralIndex,
 };
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
@@ -246,10 +246,16 @@ pub async fn search(
 ) -> Result<Vec<SearchHit>, String> {
     // Clone the Arcs out so the search runs without holding any lock, and so
     // the closure below owns everything it needs to run on the blocking pool.
+    let hidden_fields = state
+        .config
+        .read()
+        .map_err(|_| lock_poisoned())?
+        .as_ref()
+        .map_or_else(Vec::new, |config| config.hidden_fields.clone());
     let (session, index) = state.session_and_index()?;
     let index = index.ok_or_else(|| "index not ready".to_string())?;
     tauri::async_runtime::spawn_blocking(move || {
-        engine_search(session.buffer(), index.as_ref(), &query)
+        search_visible(session.buffer(), index.as_ref(), &query, &hidden_fields)
     })
     .await
     .map_err(|e| e.to_string())?

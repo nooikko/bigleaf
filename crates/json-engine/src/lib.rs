@@ -12,6 +12,7 @@ mod scan;
 mod schema;
 mod search;
 mod session;
+mod unescape;
 
 pub use error::{EngineError, Result};
 pub use index::{
@@ -19,5 +20,7 @@ pub use index::{
 };
 pub use materialize::{child_position, get_children, get_value, root_shell, RenderOptions};
 pub use schema::{derive_schema, DerivedSchema, KeyStat};
-pub use search::{search, CharSpan, SearchHit, SearchMode, SearchQuery, SearchScope};
+pub use search::{
+    search, search_visible, CharSpan, SearchHit, SearchMode, SearchQuery, SearchScope,
+};
 pub use session::FileSession;

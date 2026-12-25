@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::{EngineError, Result};
 use crate::index::{NodeKind, NodeRef, StructuralIndex};
 use crate::materialize::{decode_key, preview_scalar};
+use crate::unescape::{raw_range, unescape};
 
 /// Which parts of each node to match against.
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -73,6 +74,17 @@ pub fn search(
     index: &StructuralIndex,
     query: &SearchQuery,
 ) -> Result<Vec<SearchHit>> {
+    search_visible(buffer, index, query, &[])
+}
+
+/// Same as [`search`], leaving out every node under a key in `hidden_fields`:
+/// the tree has no row for those, so a hit there could never be shown.
+pub fn search_visible(
+    buffer: &[u8],
+    index: &StructuralIndex,
+    query: &SearchQuery,
+    hidden_fields: &[String],
+) -> Result<Vec<SearchHit>> {
     if query.pattern.is_empty() {
         return Ok(Vec::new());
     }
@@ -81,6 +93,7 @@ pub fn search(
     let want_values = matches!(query.scope, SearchScope::Values | SearchScope::Both);
 
     let mut hits = Vec::new();
+    let mut decoded = Vec::new();
     for i in 0..index.node_count() {
         if hits.len() >= query.max_results {
             break;
@@ -120,16 +133,17 @@ pub fn search(
 
         if want_values && is_scalar(index.kind_at(i)) {
             if let Some(raw) = slice(buffer, index.node_ref(i)) {
-                if matcher.is_match(raw) {
+                let is_string = index.kind_at(i) == NodeKind::String;
+                if let Some(ranges) = matcher.match_value(raw, is_string, &mut decoded) {
                     matched = true;
                     if let Ok(text) = std::str::from_utf8(raw) {
-                        preview_spans = matcher.spans_utf16(&preview_scalar(text));
+                        preview_spans = spans_in_preview(text, ranges);
                     }
                 }
             }
         }
 
-        if matched {
+        if matched && !is_hidden(buffer, index, i, hidden_fields) {
             hits.push(SearchHit {
                 node: index.node_ref(i),
                 ancestor_path: index.ancestors(i),
@@ -139,6 +153,44 @@ pub fn search(
         }
     }
     Ok(hits)
+}
+
+/// Whether node `i` or anything above it sits under a hidden key.
+fn is_hidden(buffer: &[u8], index: &StructuralIndex, i: usize, hidden_fields: &[String]) -> bool {
+    if hidden_fields.is_empty() {
+        return false;
+    }
+    std::iter::successors(Some(i), |&node| index.parent_of(node)).any(|node| {
+        index
+            .key_span(node)
+            .and_then(|span| slice(buffer, span))
+            .and_then(|raw| decode_key(raw).ok())
+            .is_some_and(|key| hidden_fields.contains(&key))
+    })
+}
+
+/// Converts byte ranges of a scalar's raw text into spans of its preview,
+/// dropping any past the point where a very long preview is clipped.
+fn spans_in_preview(text: &str, ranges: Vec<(usize, usize)>) -> Vec<CharSpan> {
+    let preview = preview_scalar(text);
+    let visible = if preview.len() < text.len() {
+        preview.len() - '…'.len_utf8()
+    } else {
+        text.len()
+    };
+    let in_view = ranges.into_iter().filter(|&(_, end)| end <= visible);
+    to_utf16(text, in_view)
+}
+
+/// Converts ascending byte ranges of `text` into UTF-16 spans.
+fn to_utf16(text: &str, ranges: impl Iterator<Item = (usize, usize)>) -> Vec<CharSpan> {
+    let mut walker = Utf16Walker::new(text);
+    ranges
+        .map(|(start, end)| CharSpan {
+            start: walker.units_before(start),
+            end: walker.units_before(end),
+        })
+        .collect()
 }
 
 fn is_scalar(kind: NodeKind) -> bool {
@@ -175,6 +227,7 @@ fn unquote(raw: &[u8]) -> &[u8] {
 enum Matcher {
     Plain(Box<memmem::Finder<'static>>),
     PlainCi { ac: AhoCorasick, needle_len: usize },
+    PlainUnicodeCi(regex::bytes::Regex),
     Regex(regex::bytes::Regex),
 }
 
@@ -184,6 +237,10 @@ impl Matcher {
             SearchMode::Plain if query.case_sensitive => Ok(Self::Plain(Box::new(
                 memmem::Finder::new(query.pattern.as_bytes()).into_owned(),
             ))),
+            // The substring searcher folds ASCII only; `regex` folds Unicode.
+            SearchMode::Plain if !query.pattern.is_ascii() => Ok(Self::PlainUnicodeCi(
+                Self::regex(&regex::escape(&query.pattern), false)?,
+            )),
             SearchMode::Plain => {
                 // LeftmostFirst + non-overlapping iter so adjacent matches don't
                 // overlap, matching the case-sensitive memmem branch's semantics.
@@ -197,38 +254,75 @@ impl Matcher {
                     needle_len: query.pattern.len(),
                 })
             }
-            SearchMode::Regex => Self::regex(&query.pattern, query.case_sensitive),
+            SearchMode::Regex => Ok(Self::Regex(Self::regex(
+                &query.pattern,
+                query.case_sensitive,
+            )?)),
         }
     }
 
-    fn regex(pattern: &str, case_sensitive: bool) -> Result<Self> {
-        let regex = regex::bytes::RegexBuilder::new(pattern)
+    fn regex(pattern: &str, case_sensitive: bool) -> Result<regex::bytes::Regex> {
+        regex::bytes::RegexBuilder::new(pattern)
             .case_insensitive(!case_sensitive)
             .size_limit(10 * 1024 * 1024)
             .build()
-            .map_err(|e| EngineError::Regex(e.to_string()))?;
-        Ok(Self::Regex(regex))
+            .map_err(|e| EngineError::Regex(e.to_string()))
+    }
+
+    /// Byte ranges of the matches in a scalar's raw JSON text, or `None`.
+    ///
+    /// Strings are matched on what they say: escapes decoded, quotes excluded.
+    /// Plain text also matches the raw form, since that is what the row shows.
+    fn match_value(
+        &self,
+        raw: &[u8],
+        is_string: bool,
+        decoded: &mut Vec<u8>,
+    ) -> Option<Vec<(usize, usize)>> {
+        let is_regex = matches!(self, Self::Regex(_));
+        if !is_string || !is_regex {
+            if self.is_match(raw) {
+                return Some(self.match_ranges(raw));
+            }
+            if !is_string {
+                return None;
+            }
+        }
+        let content = unquote(raw);
+        let quote = usize::from(content.len() < raw.len());
+        if memchr::memchr(b'\\', content).is_none() {
+            // Without escapes the raw attempt above already covered plain text.
+            return (is_regex && self.is_match(content)).then(|| {
+                let ranges = self.match_ranges(content).into_iter();
+                ranges.map(|(s, e)| (s + quote, e + quote)).collect()
+            });
+        }
+        unescape(content, decoded, None);
+        if !self.is_match(decoded) {
+            return None;
+        }
+        let mut segments = Vec::new();
+        unescape(content, decoded, Some(&mut segments));
+        let ranges = self.match_ranges(decoded).into_iter().map(|range| {
+            let (start, end) = raw_range(&segments, range);
+            (start + quote, end + quote)
+        });
+        Some(ranges.collect())
     }
 
     fn is_match(&self, haystack: &[u8]) -> bool {
         match self {
             Self::Plain(finder) => finder.find(haystack).is_some(),
             Self::PlainCi { ac, .. } => ac.is_match(haystack),
-            Self::Regex(regex) => regex.is_match(haystack),
+            Self::PlainUnicodeCi(regex) => regex.is_match(haystack),
+            // An empty match (`x*`, `^`) is nothing anyone could be shown.
+            Self::Regex(regex) => regex.find_iter(haystack).any(|m| !m.is_empty()),
         }
     }
 
     /// All non-overlapping match ranges in `text`, as UTF-16 spans.
     fn spans_utf16(&self, text: &str) -> Vec<CharSpan> {
-        let ranges = self.match_ranges(text.as_bytes());
-        let mut walker = Utf16Walker::new(text);
-        ranges
-            .into_iter()
-            .map(|(start, end)| CharSpan {
-                start: walker.units_before(start),
-                end: walker.units_before(end),
-            })
-            .collect()
+        to_utf16(text, self.match_ranges(text.as_bytes()).into_iter())
     }
 
     /// Byte ranges of every non-overlapping match, in ascending order.
@@ -253,8 +347,8 @@ impl Matcher {
                     ranges.push((m.start(), m.start() + *needle_len));
                 }
             }
-            Self::Regex(regex) => {
-                for m in regex.find_iter(bytes) {
+            Self::PlainUnicodeCi(regex) | Self::Regex(regex) => {
+                for m in regex.find_iter(bytes).filter(|m| !m.is_empty()) {
                     ranges.push((m.start(), m.end()));
                 }
             }
