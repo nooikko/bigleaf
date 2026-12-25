@@ -15,7 +15,8 @@
       "!**/src-tauri/gen",
       "!**/*.gen.ts",
       "!**/*.css",
-      "!**/.claude"
+      "!**/.codex",
+      "!**/.agents"
     ]
   },
   "formatter": {

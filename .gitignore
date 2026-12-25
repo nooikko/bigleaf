@@ -30,6 +30,9 @@ apps/desktop/src-tauri/gen/
 .vscode/*
 !.vscode/extensions.json
 
+# Python bytecode from the hook scripts
+__pycache__/
+
 # Test fixtures (large generated JSON)
 *.fixture.big.json
 
